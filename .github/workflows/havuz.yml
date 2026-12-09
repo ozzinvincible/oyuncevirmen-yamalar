@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "0 0 * * *"   # 03:00 TSİ
   workflow_dispatch:
+    inputs:
+      deneme:
+        description: "Yalnız çevirmeni dene (hiçbir şey kaydetme)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -25,6 +30,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      HAVUZ_DENEME: ${{ inputs.deneme }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,6 +38,7 @@ jobs:
         run: python3 araclar/havuz.py
 
       - name: Kaydet ve yayınla
+        if: ${{ inputs.deneme != true }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"

@@ -111,6 +111,13 @@ def plausible(en, tr):
 
 
 def main():
+    if os.environ.get("HAVUZ_DENEME") == "true":
+        use_gemini = bool(os.environ.get("GEMINI_API_KEY"))
+        fn = translate_gemini if use_gemini else translate_github
+        out = fn("Marvel's Spider-Man 2", ["We have to find Kraven before he hunts again.",
+                                          "Hey, Miles, you good? That was a close one."])
+        print("Deneme çevirisi:", json.dumps(out, ensure_ascii=False))
+        return 0 if isinstance(out, list) and len(out) == 2 else 1
     catalog = {}
     for name in os.listdir(YAMALAR):
         if not name.endswith(".json.gz") or name.startswith("pool-"):
