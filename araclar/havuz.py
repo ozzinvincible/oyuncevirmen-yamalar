@@ -11,6 +11,17 @@ PARTI = 40
 EN_COK_ISTEK = int(os.environ.get("EN_COK_ISTEK", "120"))
 GH_MODEL = os.environ.get("GH_MODEL", "openai/gpt-4.1-mini")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+# Ana yaması olmayan oyunların adları (kimlik → ad). Yoksa ad kimlikten üretilir; elle düzeltilebilir.
+ADLAR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oyun-adlari.json")
+OYUN_KIMLIGI = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
+YOK_SAY = {"deneme-oyun"}  # kurulum denetiminin satırı
+
+
+def title_from_id(gid, names):
+    """"assassins-creed-black-flag-resynced" → "Assassins Creed Black Flag Resynced" (adlar sözlüğünde yoksa)."""
+    if names.get(gid):
+        return names[gid]
+    return " ".join(w if w.isdigit() else w.capitalize() for w in gid.split("-") if w)
 
 
 def normalize(text):
@@ -146,6 +157,11 @@ def main():
         return 0
 
     pools = {}
+    try:
+        with open(ADLAR, encoding="utf-8") as f:
+            names = json.load(f)
+    except (OSError, ValueError):
+        names = {}
 
     def pool_of(gid):
         if gid not in pools:
@@ -157,6 +173,16 @@ def main():
             pools[gid] = {"data": data, "entries": entries, "segments": segments,
                           "keys": set(entries) | set(segments), "changed": False}
         return pools[gid]
+
+    def game_info(gid):
+        """Ana yaması olan oyunda o yamanın adı ve satırları; olmayanda yalnız havuz dosyası (yoksa açılır)."""
+        if gid not in catalog:
+            title = (pool_of(gid)["data"].get("title") or "").replace("(ek satırlar)", "").strip()
+            catalog[gid] = {"title": title or title_from_id(gid, names), "keys": set(), "main": False}
+        return catalog[gid]
+
+    def known(gid):
+        return bool(gid) and (gid in catalog or (OYUN_KIMLIGI.match(gid) is not None and gid not in YOK_SAY))
 
     translate = translate_gemini if use_gemini else translate_github
     print("Çevirmen:", f"Gemini ({GEMINI_MODEL})" if use_gemini else f"GitHub Models ({GH_MODEL})")
@@ -173,7 +199,7 @@ def main():
         if requests_made >= EN_COK_ISTEK:
             stopped = True
             return False
-        info, pool = catalog[batch_game], pool_of(batch_game)
+        info, pool = game_info(batch_game), pool_of(batch_game)
         lines = [r["metin"] for r in batch]
         try:
             out = translate(info["title"], lines)
@@ -201,7 +227,7 @@ def main():
 
     for r in rows:
         gid, text, rid = r.get("oyun"), (r.get("metin") or "").strip(), int(r["id"])
-        wanted = (gid in catalog and bool(text) and key(text) not in catalog[gid]["keys"]
+        wanted = (known(gid) and bool(text) and key(text) not in game_info(gid)["keys"]
                   and key(text) not in pool_of(gid)["keys"] and all(key(text) != key(b["metin"]) for b in batch))
         if not wanted:
             if not batch:
@@ -223,7 +249,7 @@ def main():
         source = old.get("source") or ""
         if "Oyun Çevirmen topluluk havuzu" not in source:
             source = (source + " + " if source else "") + "Oyun Çevirmen topluluk havuzu"
-        data = {"format": 2, "id": f"pool-{gid}", "title": old.get("title") or f"{catalog[gid]['title']} (ek satırlar)",
+        data = {"format": 2, "id": f"pool-{gid}", "title": old.get("title") or f"{game_info(gid)['title']} (ek satırlar)",
                 "source": source, "entries": dict(sorted(pool["entries"].items()))}
         if pool["segments"]:
             data["segments"] = dict(sorted(pool["segments"].items()))
