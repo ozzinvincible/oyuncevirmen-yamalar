@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Topluluk havuzu: oyuncevirmen.com'da biriken, yamada olmayan satırları alır, çevirir ve oyunun ek satır
+yamasına (yamalar/pool-<oyun>.json.gz) ekler. Ücretsiz çalışır: varsayılan çevirmen GitHub Models (iş akışının kendi
+jetonu), GEMINI_API_KEY sırrı varsa Gemini. Kota dolunca durur; kalan satırlar bir sonraki çalışmada çevrilir."""
+import gzip, hashlib, json, os, re, sys, time, unicodedata, urllib.request, urllib.error
+
+HAVUZ_URL = os.environ.get("HAVUZ_URL", "https://oyuncevirmen.com/api/havuz.php")
+IMLEC = "havuz-imleci.txt"
+YAMALAR = "yamalar"
+PARTI = 40
+EN_COK_ISTEK = int(os.environ.get("EN_COK_ISTEK", "120"))
+GH_MODEL = os.environ.get("GH_MODEL", "openai/gpt-4.1-mini")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+
+
+def normalize(text):
+    """Uygulamadaki TextMatch.Normalize ile aynı: küçük harf, harf/rakam/işaret dışı her şey tek boşluk."""
+    out, space = [], False
+    for ch in text.lower():
+        if ch.isalnum() or unicodedata.category(ch).startswith("M"):
+            if space and out:
+                out.append(" ")
+            out.append(ch)
+            space = False
+        else:
+            space = True
+    return "".join(out)
+
+
+def key(text):
+    return hashlib.sha256(normalize(text).encode("utf-8")).hexdigest()[:16]
+
+
+def read_pack(path):
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def pack_keys(data):
+    keys = set()
+    hashed = isinstance(data.get("format"), int) and data["format"] >= 2
+    for name in ("entries", "segments"):
+        for k in (data.get(name) or {}):
+            keys.add(k if hashed else key(k))
+    return keys
+
+
+def http_json(url, body=None, headers=None, timeout=120):
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode("utf-8"),
+                                 headers={"User-Agent": "OyunCevirmen-havuz", "Content-Type": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+class KotaDoldu(Exception):
+    pass
+
+
+def prompt(title, lines):
+    system = (f"Sen \"{title}\" oyununun profesyonel Türkçe altyazı çevirmenisin. Sana oyundaki İngilizce diyalog "
+              "satırları JSON dizisi olarak verilecek. Her birini doğal, akıcı, oyuncuların konuştuğu gibi Türkçe "
+              "altyazıya çevir. Karakter, yer, marka ve görev adlarını çevirme. Argo ve küfrün tonunu koru. Anlamı "
+              "eklemeden ya da kısaltmadan ver. Yalnız şu biçimde JSON döndür: {\"ceviriler\": [\"...\", ...]} — "
+              "dizi girdiyle aynı uzunlukta ve aynı sırada olmalı.")
+    return system, json.dumps(lines, ensure_ascii=False)
+
+
+def translate_github(title, lines):
+    system, user = prompt(title, lines)
+    try:
+        res = http_json("https://models.github.ai/inference/chat/completions", {
+            "model": GH_MODEL,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "temperature": 0.3,
+            "response_format": {"type": "json_object"},
+        }, {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"]})
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429):
+            raise KotaDoldu(f"GitHub Models: {e.code}")
+        raise
+    return json.loads(res["choices"][0]["message"]["content"]).get("ceviriler")
+
+
+def translate_gemini(title, lines):
+    system, user = prompt(title, lines)
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+    try:
+        res = http_json(url, {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
+        }, {"x-goog-api-key": os.environ["GEMINI_API_KEY"]})
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 429):
+            raise KotaDoldu(f"Gemini: {e.code}")
+        raise
+    text = res["candidates"][0]["content"]["parts"][0]["text"]
+    return json.loads(text).get("ceviriler")
+
+
+def plausible(en, tr):
+    if not isinstance(tr, str):
+        return False
+    tr = tr.strip()
+    if not tr or tr == en.strip():
+        return False
+    if re.search(r"(\w)\1{6,}", tr) or re.search(r"\b(\w+)\b(?:[\s,.!?…-]+\1\b){3,}", tr, re.I):
+        return False
+    ratio = len(tr) / max(1, len(en))
+    return 0.3 <= ratio <= 3.5
+
+
+def main():
+    catalog = {}
+    for name in os.listdir(YAMALAR):
+        if not name.endswith(".json.gz") or name.startswith("pool-"):
+            continue
+        gid = name[:-8]
+        data = read_pack(os.path.join(YAMALAR, name))
+        catalog[gid] = {"title": data.get("title") or gid, "keys": pack_keys(data)}
+
+    cursor = int(open(IMLEC).read().strip() or 0) if os.path.exists(IMLEC) else 0
+    try:
+        got = http_json(f"{HAVUZ_URL}?sonra={cursor}&adet=5000", timeout=60)
+    except Exception as e:
+        print(f"Havuz okunamadı ({e}); çıkılıyor.")
+        return 0
+    rows = got.get("satirlar") or []
+    print(f"Havuzda {len(rows)} yeni satır (imleç {cursor}, toplam {got.get('toplam')}).")
+    if not rows:
+        return 0
+
+    pools = {}
+
+    def pool_of(gid):
+        if gid not in pools:
+            path = os.path.join(YAMALAR, f"pool-{gid}.json.gz")
+            data = read_pack(path) if os.path.exists(path) else {}
+            hashed = isinstance(data.get("format"), int) and data["format"] >= 2
+            entries = {(k if hashed else key(k)): v for k, v in (data.get("entries") or {}).items()}
+            segments = {(k if hashed else key(k)): v for k, v in (data.get("segments") or {}).items()}
+            pools[gid] = {"data": data, "entries": entries, "segments": segments,
+                          "keys": set(entries) | set(segments), "changed": False}
+        return pools[gid]
+
+    use_gemini = bool(os.environ.get("GEMINI_API_KEY"))
+    translate = translate_gemini if use_gemini else translate_github
+    print("Çevirmen:", f"Gemini ({GEMINI_MODEL})" if use_gemini else f"GitHub Models ({GH_MODEL})")
+
+    # Satırlar id sırasıyla, aynı oyundan 40'lık partiler halinde çevrilir; imleç yalnız bitirilen yere ilerler.
+    requests_made, added, new_cursor = 0, 0, cursor
+    batch, batch_game, batch_last_id = [], None, cursor
+    stopped = False
+
+    def flush():
+        nonlocal requests_made, added, new_cursor, batch, batch_game, stopped
+        if not batch:
+            return True
+        if requests_made >= EN_COK_ISTEK:
+            stopped = True
+            return False
+        info, pool = catalog[batch_game], pool_of(batch_game)
+        lines = [r["metin"] for r in batch]
+        try:
+            out = translate(info["title"], lines)
+            requests_made += 1
+        except KotaDoldu as e:
+            print("Kota doldu:", e)
+            stopped = True
+            return False
+        except Exception as e:
+            print("Çeviri hatası, parti atlandı:", e)
+            out = None
+            requests_made += 1
+        if isinstance(out, list) and len(out) == len(lines):
+            for en, tr in zip(lines, out):
+                if plausible(en, tr) and key(en) not in pool["keys"]:
+                    pool["entries"][key(en)] = tr.strip()
+                    pool["keys"].add(key(en))
+                    pool["changed"] = True
+                    added += 1
+        new_cursor = batch[-1]["id"]
+        batch, batch_game = [], None
+        time.sleep(4.5)  # dakikada en çok ~13 istek (ücretsiz sınırın altında)
+        return True
+
+    for r in rows:
+        gid, text, rid = r.get("oyun"), (r.get("metin") or "").strip(), int(r["id"])
+        wanted = (gid in catalog and bool(text) and key(text) not in catalog[gid]["keys"]
+                  and key(text) not in pool_of(gid)["keys"] and all(key(text) != key(b["metin"]) for b in batch))
+        if not wanted:
+            if not batch:
+                new_cursor = rid
+            continue
+        if batch and (gid != batch_game or len(batch) >= PARTI):
+            if not flush():
+                break
+        batch.append(r)
+        batch_game = gid
+    if not stopped:
+        if flush() and not stopped:
+            new_cursor = max(new_cursor, rows[-1]["id"])
+
+    for gid, pool in pools.items():
+        if not pool["changed"]:
+            continue
+        old = pool["data"]
+        source = old.get("source") or ""
+        if "Oyun Çevirmen topluluk havuzu" not in source:
+            source = (source + " + " if source else "") + "Oyun Çevirmen topluluk havuzu"
+        data = {"format": 2, "id": f"pool-{gid}", "title": old.get("title") or f"{catalog[gid]['title']} (ek satırlar)",
+                "source": source, "entries": dict(sorted(pool["entries"].items()))}
+        if pool["segments"]:
+            data["segments"] = dict(sorted(pool["segments"].items()))
+        path = os.path.join(YAMALAR, f"pool-{gid}.json.gz")
+        with open(path, "wb") as f:
+            with gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as gz:
+                gz.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        print(f"{path}: {len(pool['entries'])} satır")
+
+    with open(IMLEC, "w") as f:
+        f.write(str(new_cursor))
+    print(f"Eklenen çeviri: {added}, istek: {requests_made}, yeni imleç: {new_cursor}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
