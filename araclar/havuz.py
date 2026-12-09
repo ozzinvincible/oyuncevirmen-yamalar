@@ -49,7 +49,11 @@ def http_json(url, body=None, headers=None, timeout=120):
     req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode("utf-8"),
                                  headers={"User-Agent": "OyunCevirmen-havuz", "Content-Type": "application/json", **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8"))
+        raw = r.read().decode("utf-8", "replace")
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            raise RuntimeError(f"JSON olmayan yanıt ({r.status} {r.geturl()} {r.headers.get('Content-Type')}): {raw[:300]!r}")
 
 
 class KotaDoldu(Exception):
@@ -73,7 +77,8 @@ def translate_github(title, lines):
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "temperature": 0.3,
             "response_format": {"type": "json_object"},
-        }, {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"]})
+        }, {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"], "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"})
     except urllib.error.HTTPError as e:
         if e.code in (403, 429):
             raise KotaDoldu(f"GitHub Models: {e.code}")
