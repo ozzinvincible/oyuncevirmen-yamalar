@@ -1,0 +1,57 @@
+name: Yamaları yayınla
+
+# yamalar/ klasörüne dosya konunca (ya da elle çalıştırılınca) katalog.json hazırlanır ve tüm yamalar
+# "yamalar" sürümüne yüklenir. Oyun Çevirmen yamaları buradan indirir:
+# https://github.com/<sahip>/oyuncevirmen-yamalar/releases/download/yamalar/katalog.json
+on:
+  push:
+    branches: [main]
+    paths: ["yamalar/**", ".github/workflows/yayinla.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: yamalar
+  cancel-in-progress: false
+
+jobs:
+  yayinla:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Katalog hazırla
+        run: |
+          set -euo pipefail
+          items=()
+          for f in yamalar/*.json.gz; do
+            id=$(basename "$f" .json.gz)
+            # Başlık yamanın içindeki "title"; okunamazsa kimlik kullanılır.
+            title=$(zcat "$f" | head -c 65536 | grep -o '"title"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*:[[:space:]]*"\(.*\)"/\1/' || true)
+            [ -z "$title" ] && title="$id"
+            size=$(stat -c %s "$f")
+            sha=$(sha256sum "$f" | cut -d' ' -f1)
+            pool=false; case "$id" in pool-*) pool=true;; esac
+            items+=("$(jq -n --arg id "$id" --arg t "$title" --argjson b "$size" --arg s "$sha" --argjson h "$pool" \
+              '{id:$id, baslik:$t, boyut:$b, sha256:$s, havuz:$h}')")
+          done
+          printf '%s\n' "${items[@]}" | jq -s --arg g "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{bicim:1, guncelleme:$g, yamalar:.}' > katalog.json
+          cat katalog.json
+
+      - name: Sürüme yükle
+        run: |
+          set -euo pipefail
+          gh release view yamalar >/dev/null 2>&1 || \
+            gh release create yamalar --title "Hazır yamalar" --notes "Oyun Çevirmen bu sürümdeki yamaları kendiliğinden indirir. Yama eklemek için depodaki yamalar/ klasörüne dosya koyun." --latest=false
+          gh release upload yamalar yamalar/*.json.gz katalog.json --clobber
+          # Klasörden silinen yama sürümden de silinir.
+          for a in $(gh release view yamalar --json assets -q '.assets[].name'); do
+            case "$a" in
+              katalog.json) ;;
+              *.json.gz) [ -f "yamalar/$a" ] || gh release delete-asset yamalar "$a" -y ;;
+            esac
+          done
