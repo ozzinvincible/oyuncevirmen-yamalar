@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Topluluk havuzu: oyuncevirmen.com'da biriken, yamada olmayan satırları alır, çevirir ve oyunun ek satır
-yamasına (yamalar/pool-<oyun>.json.gz) ekler. Ücretsiz çalışır: varsayılan çevirmen GitHub Models (iş akışının kendi
-jetonu), GEMINI_API_KEY sırrı varsa Gemini. Kota dolunca durur; kalan satırlar bir sonraki çalışmada çevrilir."""
+yamasına (yamalar/pool-<oyun>.json.gz) ekler. Ücretsiz çalışır: çevirmen Gemini (GEMINI_API_KEY
+sırrı, AI Studio'nun ücretsiz anahtarı; faturalandırma açılmadıkça ücret çıkmaz). Kota dolunca durur; kalan satırlar bir sonraki çalışmada çevrilir."""
 import gzip, hashlib, json, os, re, sys, time, unicodedata, urllib.request, urllib.error
 
 HAVUZ_URL = os.environ.get("HAVUZ_URL", "https://oyuncevirmen.com/api/havuz.php")
@@ -10,7 +10,7 @@ YAMALAR = "yamalar"
 PARTI = 40
 EN_COK_ISTEK = int(os.environ.get("EN_COK_ISTEK", "120"))
 GH_MODEL = os.environ.get("GH_MODEL", "openai/gpt-4.1-mini")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
 
 
 def normalize(text):
@@ -116,8 +116,11 @@ def plausible(en, tr):
 
 
 def main():
+    use_gemini = bool(os.environ.get("GEMINI_API_KEY"))
+    if not use_gemini and not os.environ.get("HAVUZ_GITHUB_MODELS"):
+        print("GEMINI_API_KEY sırrı yok: çeviri atlandı, satırlar havuzda bekliyor.")
+        return 0
     if os.environ.get("HAVUZ_DENEME") == "true":
-        use_gemini = bool(os.environ.get("GEMINI_API_KEY"))
         fn = translate_gemini if use_gemini else translate_github
         out = fn("Marvel's Spider-Man 2", ["We have to find Kraven before he hunts again.",
                                           "Hey, Miles, you good? That was a close one."])
@@ -155,7 +158,6 @@ def main():
                           "keys": set(entries) | set(segments), "changed": False}
         return pools[gid]
 
-    use_gemini = bool(os.environ.get("GEMINI_API_KEY"))
     translate = translate_gemini if use_gemini else translate_github
     print("Çevirmen:", f"Gemini ({GEMINI_MODEL})" if use_gemini else f"GitHub Models ({GH_MODEL})")
 
@@ -181,9 +183,10 @@ def main():
             stopped = True
             return False
         except Exception as e:
-            print("Çeviri hatası, parti atlandı:", e)
-            out = None
-            requests_made += 1
+            # Kalıcı olmayabilir: imleci ilerletmeden dur, satırlar bir sonraki çalışmada yeniden denenir.
+            print("Çeviri hatası, bugünlük duruldu:", e)
+            stopped = True
+            return False
         if isinstance(out, list) and len(out) == len(lines):
             for en, tr in zip(lines, out):
                 if plausible(en, tr) and key(en) not in pool["keys"]:
@@ -193,7 +196,7 @@ def main():
                     added += 1
         new_cursor = batch[-1]["id"]
         batch, batch_game = [], None
-        time.sleep(4.5)  # dakikada en çok ~13 istek (ücretsiz sınırın altında)
+        time.sleep(7)  # dakikada en çok ~8 istek (ücretsiz sınırın altında)
         return True
 
     for r in rows:

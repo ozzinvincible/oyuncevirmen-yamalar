@@ -2,7 +2,7 @@ name: Topluluk havuzu
 
 # Her gün oyuncuların gönderdiği, yamada olmayan satırları oyuncevirmen.com'dan alır, ücretsiz bir modelle çevirir
 # ve oyunun ek satır yamasına (yamalar/pool-<oyun>.json.gz) ekler; ardından "Yamaları yayınla"yı çalıştırır.
-# Varsayılan çevirmen GitHub Models (iş akışının kendi jetonu, ek ücret yok). GEMINI_API_KEY sırrı eklenirse Gemini.
+# Çevirmen Gemini: GEMINI_API_KEY sırrı (AI Studio'nun ücretsiz anahtarı). Sır yoksa satırlar havuzda bekler.
 on:
   schedule:
     - cron: "0 0 * * *"   # 03:00 TSİ
