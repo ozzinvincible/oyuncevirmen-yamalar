@@ -45,7 +45,7 @@ def pack_keys(data):
     return keys
 
 
-def http_json(url, body=None, headers=None, timeout=120):
+def http_json(url, body=None, headers=None, timeout=240):
     req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode("utf-8"),
                                  headers={"User-Agent": "OyunCevirmen-havuz", "Content-Type": "application/json", **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
