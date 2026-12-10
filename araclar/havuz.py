@@ -74,6 +74,25 @@ class KotaDoldu(Exception):
     pass
 
 
+class DakikalikKota(Exception):
+    """Dakikalık istek sınırı: bir dakika bekleyince geçer."""
+
+
+def gemini_quota_error(e):
+    """Gemini 429 yanıtındaki kota kimliğine bakar: dakikalık sınır beklenir, günlük sınır o günü bitirir."""
+    try:
+        body = e.read().decode("utf-8", "replace")
+    except Exception:
+        body = ""
+    ids = re.findall(r'"quotaId"\s*:\s*"([^"]+)"', body)
+    print(f"Gemini {e.code}: {', '.join(ids) or body[:300]}")
+    if ids and all("PerMinute" in q for q in ids):
+        return DakikalikKota(", ".join(ids))
+    if any("PerDay" in q for q in ids):
+        return KotaDoldu("günlük ücretsiz kota doldu")
+    return KotaDoldu(f"Gemini: {e.code}")
+
+
 def prompt(title, lines):
     system = (f"Sen \"{title}\" oyununun profesyonel Türkçe altyazı çevirmenisin. Sana oyundaki İngilizce diyalog "
               "satırları JSON dizisi olarak verilecek. Her birini doğal, akıcı, oyuncuların konuştuğu gibi Türkçe "
@@ -110,7 +129,9 @@ def translate_gemini(title, lines):
             "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
         }, {"x-goog-api-key": os.environ["GEMINI_API_KEY"]})
     except urllib.error.HTTPError as e:
-        if e.code in (403, 429):
+        if e.code == 429:
+            raise gemini_quota_error(e)
+        if e.code == 403:
             raise KotaDoldu(f"Gemini: {e.code}")
         raise
     text = res["candidates"][0]["content"]["parts"][0]["text"]
@@ -130,6 +151,10 @@ def with_retry(fn, title, lines):
             if e.code not in GECICI or wait is None:
                 raise
             reason = f"HTTP {e.code}"
+        except DakikalikKota as e:
+            if wait is None:
+                raise KotaDoldu(f"dakikalık kota ({e})")
+            reason, wait = "dakikalık kota", max(wait, 65)
         except (urllib.error.URLError, TimeoutError) as e:
             if wait is None:
                 raise
@@ -283,7 +308,7 @@ def main():
                 outcome[r["id"]] = (batch_game, "cevrilen")
         new_cursor = batch[-1]["id"]
         batch, batch_game = [], None
-        time.sleep(7)  # dakikada en çok ~8 istek (ücretsiz sınırın altında)
+        time.sleep(13)  # dakikada en çok ~4-5 istek (ücretsiz sınırın altında)
         return True
 
     for r in rows:

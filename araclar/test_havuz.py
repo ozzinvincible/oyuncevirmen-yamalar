@@ -148,4 +148,23 @@ try:
     raise AssertionError("400 yeniden denenmemeli")
 except urllib.error.HTTPError as e:
     assert e.code == 400
+# Dakikalık kota (429, PerMinute) beklenip yeniden denenir; günlük kota hemen durdurur.
+import io
+def http429(quota):
+    body = json.dumps({"error": {"code": 429, "details": [{"violations": [{"quotaId": quota}]}]}}).encode()
+    return urllib.error.HTTPError("u", 429, "Too Many Requests", None, io.BytesIO(body))
+calls429 = []
+def per_minute(title, lines):
+    calls429.append(1)
+    if len(calls429) == 1:
+        raise havuz.gemini_quota_error(http429("GenerateRequestsPerMinutePerProjectPerModel-FreeTier"))
+    return ["TR"]
+assert havuz.with_retry(per_minute, "x", ["y"]) == ["TR"] and len(calls429) == 2
+e = havuz.gemini_quota_error(http429("GenerateRequestsPerDayPerProjectPerModel-FreeTier"))
+assert isinstance(e, havuz.KotaDoldu) and "günlük" in str(e), e
+try:
+    havuz.with_retry(lambda t, l: (_ for _ in ()).throw(e), "x", ["y"])
+    raise AssertionError("günlük kota yeniden denenmemeli")
+except havuz.KotaDoldu:
+    pass
 print("havuz.py sınaması geçti")
