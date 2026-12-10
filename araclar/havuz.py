@@ -117,6 +117,27 @@ def translate_gemini(title, lines):
     return json.loads(text).get("ceviriler")
 
 
+GECICI = {500, 502, 503, 504}
+BEKLEME = (30, 60, 120, 240)  # Gemini yoğunken 503 veriyor; bu kadar bekleyip yeniden dener
+
+
+def with_retry(fn, title, lines):
+    """Geçici sunucu hatalarında (5xx, zaman aşımı) bekleyip yeniden dener; kalıcı hatayı ve kotayı hemen iletir."""
+    for i, wait in enumerate((*BEKLEME, None)):
+        try:
+            return fn(title, lines)
+        except urllib.error.HTTPError as e:
+            if e.code not in GECICI or wait is None:
+                raise
+            reason = f"HTTP {e.code}"
+        except (urllib.error.URLError, TimeoutError) as e:
+            if wait is None:
+                raise
+            reason = str(e)[:80]
+        print(f"Geçici hata ({reason}), {wait} sn sonra yeniden deneniyor ({i + 1}/{len(BEKLEME)}).")
+        time.sleep(wait)
+
+
 def plausible(en, tr):
     if not isinstance(tr, str):
         return False
@@ -236,7 +257,7 @@ def main():
         info, pool = game_info(batch_game), pool_of(batch_game)
         lines = [r["metin"] for r in batch]
         try:
-            out = translate(info["title"], lines)
+            out = with_retry(translate, info["title"], lines)
             requests_made += 1
         except KotaDoldu as e:
             print("Kota doldu:", e)

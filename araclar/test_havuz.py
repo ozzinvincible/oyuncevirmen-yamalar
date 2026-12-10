@@ -133,4 +133,19 @@ finally:
     os.chdir(old)
     del os.environ["HAVUZ_YEDEK"]
 assert durum(tmp3) == d3
+# Geçici sunucu hatası (503) yeniden denenir; ikinci denemede gelen çeviri kaydedilir.
+import urllib.error
+attempts = []
+def busy(title, lines):
+    attempts.append(1)
+    if len(attempts) == 1:
+        raise urllib.error.HTTPError("u", 503, "Service Unavailable", None, None)
+    return [f"TR: {l}" for l in lines]
+assert havuz.with_retry(busy, "Elden Ring", ["Seek the Erdtree, Tarnished one."]) == ["TR: Seek the Erdtree, Tarnished one."]
+assert len(attempts) == 2
+try:
+    havuz.with_retry(lambda t, l: (_ for _ in ()).throw(urllib.error.HTTPError("u", 400, "Bad", None, None)), "x", ["y"])
+    raise AssertionError("400 yeniden denenmemeli")
+except urllib.error.HTTPError as e:
+    assert e.code == 400
 print("havuz.py sınaması geçti")
