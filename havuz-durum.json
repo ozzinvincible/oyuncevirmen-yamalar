@@ -1,20 +1,25 @@
 {
- "son_calisma": 1796891458,
- "imlec": 245,
- "cevrilen": 240,
- "hazir": 0,
- "elenen": 0,
+ "son_calisma": 1796892593,
+ "imlec": 974,
+ "cevrilen": 909,
+ "hazir": 4,
+ "elenen": 48,
  "son": {
-  "satir": 0,
-  "cevrilen": 0,
-  "istek": 0,
-  "durdu": "çeviri hatası (Expecting ',' delimiter: line 1 column 1518 (char 1517))",
+  "satir": 721,
+  "cevrilen": 669,
+  "istek": 21,
+  "durdu": null,
   "model": "gemini-flash-lite-latest"
  },
  "oyunlar": {
   "gta-6": {
-   "cevrilen": 240,
-   "hazir": 0,
+   "cevrilen": 886,
+   "hazir": 3,
+   "elenen": 48
+  },
+  "mafia-the-old-country": {
+   "cevrilen": 23,
+   "hazir": 1,
    "elenen": 0
   }
  }
