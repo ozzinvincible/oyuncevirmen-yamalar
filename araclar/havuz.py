@@ -21,6 +21,11 @@ GEMINI_MODEL = GEMINI_MODELS[0]
 ADLAR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oyun-adlari.json")
 OYUN_KIMLIGI = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
 YOK_SAY = {"deneme-oyun"}  # kurulum denetiminin satırı
+# Tutarlılık kuralı: her parti oyunun sözlüğüyle (korunacak adlar, sabit terimler, hitap kuralları) ve önceki satırların
+# bağlamıyla çevrilir; ardından kural denetimi yapılır, sorunlu satırlar bir editör geçişinde düzeltilir.
+# sozluk/genel.json her oyuna, sozluk/<oyun>.json yalnız o oyuna uygulanır.
+SOZLUK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sozluk")
+BAGLAM = 4  # bir önceki partiden bağlam olarak verilen satır sayısı
 
 
 def title_from_id(gid, names):
@@ -96,17 +101,102 @@ def gemini_quota_error(e):
     return KotaDoldu(f"Gemini: {e.code}")
 
 
-def prompt(title, lines):
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+_guides = {}
+
+
+def load_guide(gid):
+    """Oyunun çeviri rehberi: genel sözlük + oyunun sözlüğü (oyununki öncelikli)."""
+    if gid not in _guides:
+        g = {"terms": {}, "keep": [], "rules": [], "lines": {}}
+        for name in ("genel", gid):
+            d = _read_json(os.path.join(SOZLUK, f"{name}.json")) if name and OYUN_KIMLIGI.match(name) else {}
+            g["terms"].update(d.get("terms") or {})
+            g["keep"] += [k for k in d.get("keep") or [] if k not in g["keep"]]
+            g["rules"] += d.get("rules") or []
+            g["lines"].update({normalize(k).lower(): v for k, v in (d.get("lines") or {}).items()})
+        _guides[gid] = g
+    return _guides[gid]
+
+
+def _has(text, phrase):
+    return re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text, re.I) is not None
+
+
+def _tr_lower(text):
+    return text.replace("I", "ı").replace("İ", "i").lower()
+
+
+def check(en, tr, guide):
+    """Kural denetimi: korunacak ad düşmüş mü, sabit terim başka çevrilmiş mi. Sorunların listesi."""
+    issues = []
+    if not guide or not isinstance(tr, str):
+        return issues
+    low = _tr_lower(tr)
+    for name in guide["keep"]:
+        if _has(en, name) and name.lower() not in tr.lower():
+            issues.append(f"'{name}' adı aynen kalmalı")
+    for term, want in guide["terms"].items():
+        # Tek sözcüklük hitap/küfür terimleri bağlama göre değişebilir; yalnız çok sözcüklü terimler zorunlu.
+        if " " not in term.strip() or not _has(en, term):
+            continue
+        stem = _tr_lower(want)
+        stem = stem[:max(3, len(stem) - 3)]
+        if stem not in low:
+            issues.append(f"'{term}' → '{want}' olmalı")
+    return issues
+
+
+def prompt(title, lines, guide=None, context=None):
     system = (f"Sen \"{title}\" oyununun profesyonel Türkçe altyazı çevirmenisin. Sana oyundaki İngilizce diyalog "
               "satırları JSON dizisi olarak verilecek. Her birini doğal, akıcı, oyuncuların konuştuğu gibi Türkçe "
               "altyazıya çevir. Karakter, yer, marka ve görev adlarını çevirme. Argo ve küfrün tonunu koru. Anlamı "
-              "eklemeden ya da kısaltmadan ver. Yalnız şu biçimde JSON döndür: {\"ceviriler\": [\"...\", ...]} — "
-              "dizi girdiyle aynı uzunlukta ve aynı sırada olmalı.")
+              "eklemeden ya da kısaltmadan ver. Satırlar oyundaki sırayla gelir: bağlamı kullan, aynı ifadeyi her "
+              "yerde aynı çevir, bir karakterin hitabı (sen/siz) sahne boyunca değişmesin.")
+    if guide:
+        text = " ".join(lines)
+        keep = [k for k in guide["keep"] if _has(text, k)]
+        terms = {k: v for k, v in guide["terms"].items() if _has(text, k)}
+        if keep:
+            system += "\nAynen bırakılacak adlar: " + ", ".join(keep) + "."
+        if terms:
+            system += "\nSabit terimler (her zaman böyle çevir): " + "; ".join(f"{k} = {v}" for k, v in terms.items()) + "."
+        if guide["rules"]:
+            system += "\nKurallar:\n- " + "\n- ".join(guide["rules"])
+    if context:
+        system += ("\nBağlam, hemen önceki satırlar ve çevirileri (bunları çevirme, yalnız tutarlılık için):\n"
+                   + "\n".join(f"{en} → {tr}" for en, tr in context))
+    system += ("\nYalnız şu biçimde JSON döndür: {\"ceviriler\": [\"...\", ...]} — dizi girdiyle aynı uzunlukta ve "
+               "aynı sırada olmalı.")
     return system, json.dumps(lines, ensure_ascii=False)
 
 
-def translate_github(title, lines):
-    system, user = prompt(title, lines)
+def review_prompt(title, items, guide=None):
+    system = (f"Sen \"{title}\" oyununun Türkçe altyazı editörüsün. Sana İngilizce satır, taslak çeviri ve denetimin "
+              "bulduğu sorunlar verilecek. Sorunları gidererek çeviriyi düzelt; doğal ve akıcı kalsın, anlam değişmesin.")
+    if guide and guide["rules"]:
+        system += "\nKurallar:\n- " + "\n- ".join(guide["rules"])
+    system += ("\nYalnız şu biçimde JSON döndür: {\"ceviriler\": [\"...\", ...]} — her öğe için düzeltilmiş çeviri, "
+               "girdiyle aynı sırada.")
+    return system, json.dumps([{"en": en, "taslak": tr, "sorunlar": iss} for en, tr, iss in items], ensure_ascii=False)
+
+
+def translate_github(title, lines, guide=None, context=None):
+    return _github(*prompt(title, lines, guide, context))
+
+
+def review_github(title, items, guide=None):
+    return _github(*review_prompt(title, items, guide))
+
+
+def _github(system, user):
     try:
         res = http_json("https://models.github.ai/inference/chat/completions", {
             "model": GH_MODEL,
@@ -122,8 +212,15 @@ def translate_github(title, lines):
     return json.loads(res["choices"][0]["message"]["content"]).get("ceviriler")
 
 
-def translate_gemini(title, lines):
-    system, user = prompt(title, lines)
+def translate_gemini(title, lines, guide=None, context=None):
+    return _gemini(*prompt(title, lines, guide, context))
+
+
+def review_gemini(title, items, guide=None):
+    return _gemini(*review_prompt(title, items, guide))
+
+
+def _gemini(system, user):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
     try:
         res = http_json(url, {
@@ -147,11 +244,11 @@ GECICI = {500, 502, 503, 504}
 BEKLEME = (30, 60, 120, 240)  # Gemini yoğunken 503 veriyor; bu kadar bekleyip yeniden dener
 
 
-def with_retry(fn, title, lines):
+def with_retry(fn, *args):
     """Geçici sunucu hatalarında (5xx, zaman aşımı) bekleyip yeniden dener; kalıcı hatayı ve kotayı hemen iletir."""
     for i, wait in enumerate((*BEKLEME, None)):
         try:
-            return fn(title, lines)
+            return fn(*args)
         except urllib.error.HTTPError as e:
             if e.code not in GECICI or wait is None:
                 raise
@@ -272,15 +369,18 @@ def main():
     def known(gid):
         return bool(gid) and (gid in catalog or (OYUN_KIMLIGI.match(gid) is not None and gid not in YOK_SAY))
 
-    def translate(title, lines):
-        return (translate_gemini if use_gemini else translate_github)(title, lines)
+    def translate(*args):
+        return (translate_gemini if use_gemini else translate_github)(*args)
 
-    def translate_with_fallback(title, lines):
+    def review(*args):
+        return (review_gemini if use_gemini else review_github)(*args)
+
+    def translate_with_fallback(*args, fn=translate):
         """Gemini'de ana model kalıcı olarak yoğunsa ya da kotası dolduysa sıradaki modelle sürdürür."""
         global GEMINI_MODEL
         while True:
             try:
-                return with_retry(translate, title, lines)
+                return with_retry(fn, *args)
             except (KotaDoldu, urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
                 transient = not isinstance(e, urllib.error.HTTPError) or e.code in GECICI
                 rest = GEMINI_MODELS[GEMINI_MODELS.index(GEMINI_MODEL) + 1:] if GEMINI_MODEL in GEMINI_MODELS else []
@@ -297,19 +397,43 @@ def main():
     stopped = False
     stop_reason = None
     outcome = {}  # satır id → (oyun, sonuç); yalnız imlecin geçtikleri sayılır
+    context = {}  # oyun → son çevrilen (en, tr) satırları
+    reviewed = 0
 
     def flush():
-        nonlocal requests_made, added, new_cursor, batch, batch_game, stopped, stop_reason
+        nonlocal requests_made, added, new_cursor, batch, batch_game, stopped, stop_reason, reviewed
         if not batch:
             return True
         if requests_made >= EN_COK_ISTEK:
             stopped, stop_reason = True, f"günlük istek sınırı ({EN_COK_ISTEK})"
             return False
         info, pool = game_info(batch_game), pool_of(batch_game)
+        guide = load_guide(batch_game)
         lines = [r["metin"] for r in batch]
         try:
-            out = translate_with_fallback(info["title"], lines)
-            requests_made += 1
+            # Sözlükteki hazır satırlar modele sorulmaz.
+            out = [guide["lines"].get(normalize(l).lower()) for l in lines]
+            ask = [i for i, t in enumerate(out) if t is None]
+            if ask:
+                got = translate_with_fallback(info["title"], [lines[i] for i in ask], guide, context.get(batch_game))
+                requests_made += 1
+                if isinstance(got, list) and len(got) == len(ask):
+                    for i, t in zip(ask, got):
+                        out[i] = t
+                else:
+                    out = None
+            # Kural denetimi; sorunlu satırlar tek bir editör isteğinde düzeltilir.
+            flagged = [(i, check(lines[i], out[i], guide)) for i in range(len(lines))] if out else []
+            flagged = [(i, iss) for i, iss in flagged if iss]
+            if flagged and requests_made < EN_COK_ISTEK:
+                fixed = translate_with_fallback(info["title"], [(lines[i], out[i], iss) for i, iss in flagged], guide,
+                                                fn=review)
+                requests_made += 1
+                if isinstance(fixed, list) and len(fixed) == len(flagged):
+                    for (i, iss), t in zip(flagged, fixed):
+                        if plausible(lines[i], t) and len(check(lines[i], t, guide)) < len(iss):
+                            out[i] = t
+                            reviewed += 1
         except KotaDoldu as e:
             print("Kota doldu:", e)
             stopped, stop_reason = True, f"kota doldu ({e})"
@@ -332,6 +456,9 @@ def main():
                 pool["changed"] = True
                 added += 1
                 outcome[r["id"]] = (batch_game, "cevrilen")
+        if ok:
+            context[batch_game] = [(lines[i], out[i].strip()) for i in range(len(lines))
+                                   if plausible(lines[i], out[i])][-BAGLAM:]
         new_cursor = batch[-1]["id"]
         batch, batch_game = [], None
         time.sleep(13)  # dakikada en çok ~4-5 istek (ücretsiz sınırın altında)
@@ -382,7 +509,7 @@ def main():
     done = [v for rid, v in sorted(outcome.items()) if rid <= new_cursor]
     write_status(status, new_cursor, done, {"satir": len(done), "cevrilen": added, "istek": requests_made,
                                             "durdu": stop_reason, "model": GEMINI_MODEL if use_gemini else GH_MODEL})
-    print(f"Eklenen çeviri: {added}, istek: {requests_made}, yeni imleç: {new_cursor}")
+    print(f"Eklenen çeviri: {added}, editörde düzeltilen: {reviewed}, istek: {requests_made}, yeni imleç: {new_cursor}")
     return 0
 
 

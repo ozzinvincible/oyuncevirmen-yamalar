@@ -26,7 +26,7 @@ def run(rows, names=None, tmp=None):
     havuz.ADLAR = adlar
     seen_titles = []
     havuz.http_json = lambda url, body=None, headers=None, timeout=240: {"satirlar": rows, "toplam": len(rows)}
-    havuz.translate_gemini = lambda title, lines: (seen_titles.append(title), [f"TR: {l}" for l in lines])[1]
+    havuz.translate_gemini = lambda title, lines, *a: (seen_titles.append(title), [f"TR: {l}" for l in lines])[1]
     havuz.time.sleep = lambda s: None
     os.environ["GEMINI_API_KEY"] = "test"
     old = os.getcwd()
@@ -93,7 +93,7 @@ assert isinstance(d["son_calisma"], int) and d["son_calisma"] > 0
 
 # Kota yarıda dolarsa yalnız imlecin geçtiği satırlar sayılır; kalanlar bekleyen olarak kalır.
 calls = []
-def quota(title, lines):
+def quota(title, lines, *a):
     calls.append(title)
     if len(calls) > 1:
         raise havuz.KotaDoldu("test")
@@ -172,7 +172,7 @@ tmp4 = tempfile.mkdtemp(prefix="havuz-test-")
 os.makedirs(os.path.join(tmp4, "yamalar"))
 write_pack(os.path.join(tmp4, "yamalar", "elden-ring.json.gz"), {"format": 2, "id": "elden-ring", "title": "Elden Ring", "entries": {}})
 used = []
-def by_model(title, lines):
+def by_model(title, lines, *a):
     used.append(havuz.GEMINI_MODEL)
     if havuz.GEMINI_MODEL == "ana":
         raise urllib.error.HTTPError("u", 503, "Service Unavailable", None, None)
@@ -199,4 +199,50 @@ def broken(title, lines):
         return json.loads('{"ceviriler": ["a" "b"]}')
     return ["TR"]
 assert havuz.with_retry(broken, "x", ["y"]) == ["TR"] and len(bad) == 2
+
+# Tutarlılık kuralı: sözlük + bağlam + denetim + editör geçişi.
+tmp5 = tempfile.mkdtemp(prefix="havuz-test-")
+os.makedirs(os.path.join(tmp5, "yamalar"))
+soz = os.path.join(tmp5, "sozluk")
+os.makedirs(soz)
+with open(os.path.join(soz, "genel.json"), "w", encoding="utf-8") as f:
+    json.dump({"terms": {"fast travel": "hızlı seyahat"}, "lines": {"Reloading!": "Şarjör değiştiriyorum!"},
+               "rules": ["Varsayılan hitap 'sen'."]}, f, ensure_ascii=False)
+with open(os.path.join(soz, "gta-6.json"), "w", encoding="utf-8") as f:
+    json.dump({"keep": ["Lucia", "Vice City"], "terms": {"what the fuck": "bu da ne amına koyayım"}}, f, ensure_ascii=False)
+havuz.SOZLUK = soz
+havuz._guides.clear()
+g = havuz.load_guide("gta-6")
+assert g["keep"] == ["Lucia", "Vice City"] and "fast travel" in g["terms"] and g["rules"], g
+assert havuz.check("Lucia, get in!", "Lusiya, bin!", g) == ["'Lucia' adı aynen kalmalı"]
+assert havuz.check("Lucia, get in!", "Lucia, bin!", g) == []
+assert havuz.check("What the fuck, man?", "Ne oluyor be?", g)  # çok sözcüklü terim zorunlu
+assert havuz.check("What the fuck, man?", "Bu da ne amına koyayım, dostum?", g) == []
+assert havuz.check("Use fast travel.", "Hızlı seyahati kullan.", g) == []  # ek alan terim de kabul
+sys_, user = havuz.prompt("Grand Theft Auto VI", ["Lucia, use fast travel."], g, [("Hey.", "Selam.")])
+assert "Lucia" in sys_ and "fast travel = hızlı seyahat" in sys_ and "Vice City" not in sys_, sys_
+assert "Hey. → Selam." in sys_ and "Varsayılan hitap" in sys_, sys_
+calls, contexts, reviews = [], [], []
+def tr5(title, lines, guide=None, context=None):
+    calls.append(list(lines)); contexts.append(context)
+    return ["Lusiya, gel." if l.startswith("Lucia") else f"TR: {l}" for l in lines]
+def rv5(title, items, guide=None):
+    reviews.append(items)
+    return [t.replace("Lusiya", "Lucia") for _, t, _ in items]
+havuz.translate_gemini, havuz.review_gemini = tr5, rv5
+havuz.PARTI = 2
+rows5 = [{"id": 31, "oyun": "gta-6", "metin": "Reloading!", "sayi": 1},
+         {"id": 32, "oyun": "gta-6", "metin": "Lucia, come here.", "sayi": 1},
+         {"id": 33, "oyun": "gta-6", "metin": "We're done here.", "sayi": 1}]
+havuz.http_json = lambda url, body=None, headers=None, timeout=240: {"satirlar": rows5, "toplam": 3}
+old = os.getcwd(); os.chdir(tmp5)
+try:
+    assert havuz.main() == 0
+finally:
+    os.chdir(old)
+p5 = read(tmp5, "pool-gta-6.json.gz")["entries"]
+assert p5[havuz.key("Reloading!")] == "Şarjör değiştiriyorum!", p5  # hazır satır modele sorulmadı
+assert p5[havuz.key("Lucia, come here.")] == "Lucia, gel.", p5      # editör düzeltti
+assert calls[0] == ["Lucia, come here."] and len(reviews) == 1, (calls, reviews)
+assert contexts[0] is None and contexts[1] == [("Reloading!", "Şarjör değiştiriyorum!"), ("Lucia, come here.", "Lucia, gel.")], contexts
 print("havuz.py sınaması geçti")
