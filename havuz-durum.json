@@ -1,9 +1,20 @@
 {
- "son_calisma": 0,
- "imlec": 1,
- "cevrilen": 0,
+ "son_calisma": 1796885375,
+ "imlec": 85,
+ "cevrilen": 80,
  "hazir": 0,
  "elenen": 0,
- "son": null,
- "oyunlar": {}
+ "son": {
+  "satir": 80,
+  "cevrilen": 80,
+  "istek": 2,
+  "durdu": "çeviri hatası (HTTP Error 503: Service Unavailable)"
+ },
+ "oyunlar": {
+  "gta-6": {
+   "cevrilen": 80,
+   "hazir": 0,
+   "elenen": 0
+  }
+ }
 }
