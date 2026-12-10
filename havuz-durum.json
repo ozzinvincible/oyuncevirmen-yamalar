@@ -1,5 +1,5 @@
 {
- "son_calisma": 1796886364,
+ "son_calisma": 1796890848,
  "imlec": 245,
  "cevrilen": 240,
  "hazir": 0,
@@ -8,7 +8,7 @@
   "satir": 0,
   "cevrilen": 0,
   "istek": 0,
-  "durdu": "kota doldu (günlük ücretsiz kota doldu)"
+  "durdu": "çeviri hatası (HTTP Error 503: Service Unavailable)"
  },
  "oyunlar": {
   "gta-6": {
