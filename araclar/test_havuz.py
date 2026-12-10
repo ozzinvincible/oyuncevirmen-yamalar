@@ -75,4 +75,62 @@ with open(os.path.join(tmp, "havuz-imleci.txt")) as f:
 # İkinci çalışma: var olan havuz dosyasındaki satır yeniden çevrilmez, başlık dosyadan okunur.
 tmp2, titles2 = run([{"id": 7, "oyun": "assassins-creed-black-flag-resynced", "metin": "Hoist the colours and make for Havana.", "sayi": 2}], tmp=tmp)
 assert titles2 == [], titles2
+
+
+def durum(tmp):
+    with open(os.path.join(tmp, "havuz-durum.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+# Durum dosyası: panel buradan "çevirisi tamamlanan" sayısını okur; sayılar çalışmalar boyunca birikir.
+d = durum(tmp)
+assert d["imlec"] == 7, d
+assert (d["cevrilen"], d["hazir"], d["elenen"]) == (3, 2, 2), d  # 1. çalışma: 3 çeviri, 1 hazır, 2 elenen; 2. çalışma: 1 hazır
+assert d["oyunlar"]["elden-ring"] == {"cevrilen": 1, "hazir": 1, "elenen": 0}, d["oyunlar"]
+assert d["oyunlar"]["assassins-creed-black-flag-resynced"] == {"cevrilen": 1, "hazir": 1, "elenen": 0}, d["oyunlar"]
+assert d["son"]["cevrilen"] == 0 and d["son"]["satir"] == 1, d["son"]
+assert isinstance(d["son_calisma"], int) and d["son_calisma"] > 0
+
+# Kota yarıda dolarsa yalnız imlecin geçtiği satırlar sayılır; kalanlar bekleyen olarak kalır.
+calls = []
+def quota(title, lines):
+    calls.append(title)
+    if len(calls) > 1:
+        raise havuz.KotaDoldu("test")
+    return [f"TR: {l}" for l in lines]
+tmp3 = tempfile.mkdtemp(prefix="havuz-test-")
+os.makedirs(os.path.join(tmp3, "yamalar"))
+rows3 = [
+    {"id": 10, "oyun": "elden-ring", "metin": "Seek the Erdtree, Tarnished one.", "sayi": 1},
+    {"id": 11, "oyun": "elden-ring", "metin": "Already in the main pack here.", "sayi": 1},
+    {"id": 12, "oyun": "ghost-of-yotei", "metin": "The snow hides every footprint tonight.", "sayi": 1},
+    {"id": 13, "oyun": "ghost-of-yotei", "metin": "Another line that will wait for tomorrow.", "sayi": 1},
+]
+def run_quota():
+    write_pack(os.path.join(tmp3, "yamalar", "elden-ring.json.gz"),
+               {"format": 2, "id": "elden-ring", "title": "Elden Ring",
+                "entries": {havuz.key("Already in the main pack here."): "Zaten var."}})
+    havuz.http_json = lambda url, body=None, headers=None, timeout=240: {"satirlar": rows3, "toplam": 4}
+    havuz.translate_gemini = quota
+    old = os.getcwd(); os.chdir(tmp3)
+    try:
+        assert havuz.main() == 0
+    finally:
+        os.chdir(old)
+run_quota()
+d3 = durum(tmp3)
+assert d3["imlec"] == 10, d3  # id 10 çevrildi; 11 parti açıkken geldi, 12-13 kota yüzünden bekliyor
+assert (d3["cevrilen"], d3["hazir"], d3["elenen"]) == (1, 0, 0), d3  # bekleyenler sayılmaz
+assert d3["son"]["durdu"], d3["son"]
+
+# Yedek zamanlama: ana çalışma son 3 saatte yapıldıysa hiçbir şeye dokunmadan çıkar.
+os.environ["HAVUZ_YEDEK"] = "true"
+havuz.http_json = lambda *a, **k: (_ for _ in ()).throw(AssertionError("yedek çalışma havuza gitmemeli"))
+old = os.getcwd(); os.chdir(tmp3)
+try:
+    assert havuz.main() == 0
+finally:
+    os.chdir(old)
+    del os.environ["HAVUZ_YEDEK"]
+assert durum(tmp3) == d3
 print("havuz.py sınaması geçti")

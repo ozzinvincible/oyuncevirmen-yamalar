@@ -6,6 +6,9 @@ import gzip, hashlib, json, os, re, sys, time, unicodedata, urllib.request, urll
 
 HAVUZ_URL = os.environ.get("HAVUZ_URL", "https://oyuncevirmen.com/api/havuz.php")
 IMLEC = "havuz-imleci.txt"
+# oyuncevirmen.com/yonetim bu dosyayı okur: kaç satır çevrildi, kaçı zaten yamadaydı, kaçı elendi (birikimli).
+DURUM = "havuz-durum.json"
+YEDEK_ARALIK = 3 * 3600  # yedek zamanlama, ana çalışma bu kadar yakın zamanda olduysa bir şey yapmaz
 YAMALAR = "yamalar"
 PARTI = 40
 EN_COK_ISTEK = int(os.environ.get("EN_COK_ISTEK", "120"))
@@ -126,7 +129,35 @@ def plausible(en, tr):
     return 0.3 <= ratio <= 3.5
 
 
+def read_status():
+    try:
+        with open(DURUM, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_status(old, cursor, outcomes, run):
+    """Satır sonuçlarını (oyun, "cevrilen"|"hazir"|"elenen") önceki sayılara ekleyip durum dosyasını yazar."""
+    games = {g: dict(v) for g, v in (old.get("oyunlar") or {}).items() if isinstance(v, dict)}
+    totals = {k: int(old.get(k) or 0) for k in ("cevrilen", "hazir", "elenen")}
+    for gid, outcome in outcomes:
+        g = games.setdefault(gid or "?", {"cevrilen": 0, "hazir": 0, "elenen": 0})
+        g[outcome] = int(g.get(outcome) or 0) + 1
+        totals[outcome] += 1
+    data = {"son_calisma": int(time.time()), "imlec": cursor, **totals,
+            "son": run, "oyunlar": dict(sorted(games.items()))}
+    with open(DURUM, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+        f.write("\n")
+
+
 def main():
+    status = read_status()
+    if os.environ.get("HAVUZ_YEDEK") == "true" and int(status.get("son_calisma") or 0) > time.time() - YEDEK_ARALIK:
+        print("Yedek zamanlama: ana çalışma zaten yapılmış, çıkılıyor.")
+        return 0
     use_gemini = bool(os.environ.get("GEMINI_API_KEY"))
     if not use_gemini and not os.environ.get("HAVUZ_GITHUB_MODELS"):
         print("GEMINI_API_KEY sırrı yok: çeviri atlandı, satırlar havuzda bekliyor.")
@@ -154,6 +185,7 @@ def main():
     rows = got.get("satirlar") or []
     print(f"Havuzda {len(rows)} yeni satır (imleç {cursor}, toplam {got.get('toplam')}).")
     if not rows:
+        write_status(status, cursor, [], {"satir": 0, "cevrilen": 0, "istek": 0, "durdu": None})
         return 0
 
     pools = {}
@@ -191,13 +223,15 @@ def main():
     requests_made, added, new_cursor = 0, 0, cursor
     batch, batch_game, batch_last_id = [], None, cursor
     stopped = False
+    stop_reason = None
+    outcome = {}  # satır id → (oyun, sonuç); yalnız imlecin geçtikleri sayılır
 
     def flush():
-        nonlocal requests_made, added, new_cursor, batch, batch_game, stopped
+        nonlocal requests_made, added, new_cursor, batch, batch_game, stopped, stop_reason
         if not batch:
             return True
         if requests_made >= EN_COK_ISTEK:
-            stopped = True
+            stopped, stop_reason = True, f"günlük istek sınırı ({EN_COK_ISTEK})"
             return False
         info, pool = game_info(batch_game), pool_of(batch_game)
         lines = [r["metin"] for r in batch]
@@ -206,20 +240,26 @@ def main():
             requests_made += 1
         except KotaDoldu as e:
             print("Kota doldu:", e)
-            stopped = True
+            stopped, stop_reason = True, f"kota doldu ({e})"
             return False
         except Exception as e:
             # Kalıcı olmayabilir: imleci ilerletmeden dur, satırlar bir sonraki çalışmada yeniden denenir.
             print("Çeviri hatası, bugünlük duruldu:", e)
-            stopped = True
+            stopped, stop_reason = True, f"çeviri hatası ({str(e)[:160]})"
             return False
-        if isinstance(out, list) and len(out) == len(lines):
-            for en, tr in zip(lines, out):
-                if plausible(en, tr) and key(en) not in pool["keys"]:
-                    pool["entries"][key(en)] = tr.strip()
-                    pool["keys"].add(key(en))
-                    pool["changed"] = True
-                    added += 1
+        ok = isinstance(out, list) and len(out) == len(lines)
+        for i, r in enumerate(batch):
+            en = lines[i]
+            if not ok or not plausible(en, out[i]):
+                outcome[r["id"]] = (batch_game, "elenen")
+            elif key(en) in pool["keys"]:
+                outcome[r["id"]] = (batch_game, "hazir")
+            else:
+                pool["entries"][key(en)] = out[i].strip()
+                pool["keys"].add(key(en))
+                pool["changed"] = True
+                added += 1
+                outcome[r["id"]] = (batch_game, "cevrilen")
         new_cursor = batch[-1]["id"]
         batch, batch_game = [], None
         time.sleep(7)  # dakikada en çok ~8 istek (ücretsiz sınırın altında)
@@ -227,8 +267,14 @@ def main():
 
     for r in rows:
         gid, text, rid = r.get("oyun"), (r.get("metin") or "").strip(), int(r["id"])
-        wanted = (known(gid) and bool(text) and key(text) not in game_info(gid)["keys"]
-                  and key(text) not in pool_of(gid)["keys"] and all(key(text) != key(b["metin"]) for b in batch))
+        if not (known(gid) and text):
+            outcome[rid] = (gid, "elenen")
+            wanted = False
+        else:
+            wanted = (key(text) not in game_info(gid)["keys"] and key(text) not in pool_of(gid)["keys"]
+                      and all(key(text) != key(b["metin"]) for b in batch))
+            if not wanted:
+                outcome[rid] = (gid, "hazir")
         if not wanted:
             if not batch:
                 new_cursor = rid
@@ -261,6 +307,9 @@ def main():
 
     with open(IMLEC, "w") as f:
         f.write(str(new_cursor))
+    done = [v for rid, v in sorted(outcome.items()) if rid <= new_cursor]
+    write_status(status, new_cursor, done, {"satir": len(done), "cevrilen": added, "istek": requests_made,
+                                            "durdu": stop_reason})
     print(f"Eklenen çeviri: {added}, istek: {requests_made}, yeni imleç: {new_cursor}")
     return 0
 
