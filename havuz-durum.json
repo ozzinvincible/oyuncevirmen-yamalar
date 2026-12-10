@@ -1,5 +1,5 @@
 {
- "son_calisma": 1796890848,
+ "son_calisma": 1796891458,
  "imlec": 245,
  "cevrilen": 240,
  "hazir": 0,
@@ -8,7 +8,8 @@
   "satir": 0,
   "cevrilen": 0,
   "istek": 0,
-  "durdu": "çeviri hatası (HTTP Error 503: Service Unavailable)"
+  "durdu": "çeviri hatası (Expecting ',' delimiter: line 1 column 1518 (char 1517))",
+  "model": "gemini-flash-lite-latest"
  },
  "oyunlar": {
   "gta-6": {
