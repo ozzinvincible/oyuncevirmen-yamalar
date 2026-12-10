@@ -1,18 +1,18 @@
 {
- "son_calisma": 1796885375,
- "imlec": 85,
- "cevrilen": 80,
+ "son_calisma": 1796886199,
+ "imlec": 245,
+ "cevrilen": 240,
  "hazir": 0,
  "elenen": 0,
  "son": {
-  "satir": 80,
-  "cevrilen": 80,
-  "istek": 2,
-  "durdu": "çeviri hatası (HTTP Error 503: Service Unavailable)"
+  "satir": 160,
+  "cevrilen": 160,
+  "istek": 4,
+  "durdu": "kota doldu (Gemini: 429)"
  },
  "oyunlar": {
   "gta-6": {
-   "cevrilen": 80,
+   "cevrilen": 240,
    "hazir": 0,
    "elenen": 0
   }
