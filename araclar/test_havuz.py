@@ -191,4 +191,12 @@ d4 = durum(tmp4)
 assert d4["cevrilen"] == 1 and d4["imlec"] == 20, d4
 assert used[-1] == "yedek" and "ana" in used, used
 assert d4["son"]["model"] == "yedek", d4["son"]
+# Bozuk JSON yanıtı yeniden denenir.
+bad = []
+def broken(title, lines):
+    bad.append(1)
+    if len(bad) == 1:
+        return json.loads('{"ceviriler": ["a" "b"]}')
+    return ["TR"]
+assert havuz.with_retry(broken, "x", ["y"]) == ["TR"] and len(bad) == 2
 print("havuz.py sınaması geçti")

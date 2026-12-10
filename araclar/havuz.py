@@ -129,7 +129,9 @@ def translate_gemini(title, lines):
         res = http_json(url, {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": user}]}],
-            "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
+            "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json",
+                                 "responseSchema": {"type": "OBJECT", "required": ["ceviriler"], "properties": {
+                                     "ceviriler": {"type": "ARRAY", "items": {"type": "STRING"}}}}},
         }, {"x-goog-api-key": os.environ["GEMINI_API_KEY"]})
     except urllib.error.HTTPError as e:
         if e.code == 429:
@@ -162,6 +164,11 @@ def with_retry(fn, title, lines):
             if wait is None:
                 raise
             reason = str(e)[:80]
+        except (json.JSONDecodeError, KeyError, IndexError) as e:
+            # Model bozuk ya da eksik JSON döndürdü: kısa bekleyip yeniden sor.
+            if wait is None:
+                raise
+            reason, wait = f"bozuk yanıt: {str(e)[:60]}", min(wait, 10)
         print(f"Geçici hata ({reason}), {wait} sn sonra yeniden deneniyor ({i + 1}/{len(BEKLEME)}).")
         time.sleep(wait)
 
