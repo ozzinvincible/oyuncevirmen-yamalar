@@ -167,4 +167,28 @@ try:
     raise AssertionError("günlük kota yeniden denenmemeli")
 except havuz.KotaDoldu:
     pass
+# Ana model yoğun ya da kotası doluysa yedek modele geçilir ve çeviri sürer.
+tmp4 = tempfile.mkdtemp(prefix="havuz-test-")
+os.makedirs(os.path.join(tmp4, "yamalar"))
+write_pack(os.path.join(tmp4, "yamalar", "elden-ring.json.gz"), {"format": 2, "id": "elden-ring", "title": "Elden Ring", "entries": {}})
+used = []
+def by_model(title, lines):
+    used.append(havuz.GEMINI_MODEL)
+    if havuz.GEMINI_MODEL == "ana":
+        raise urllib.error.HTTPError("u", 503, "Service Unavailable", None, None)
+    return [f"TR: {l}" for l in lines]
+havuz.GEMINI_MODELS = ["ana", "yedek"]
+havuz.GEMINI_MODEL = "ana"
+havuz.translate_gemini = by_model
+havuz.http_json = lambda url, body=None, headers=None, timeout=240: {"satirlar": [
+    {"id": 20, "oyun": "elden-ring", "metin": "Seek the Erdtree, Tarnished one.", "sayi": 1}], "toplam": 1}
+old = os.getcwd(); os.chdir(tmp4)
+try:
+    assert havuz.main() == 0
+finally:
+    os.chdir(old)
+d4 = durum(tmp4)
+assert d4["cevrilen"] == 1 and d4["imlec"] == 20, d4
+assert used[-1] == "yedek" and "ana" in used, used
+assert d4["son"]["model"] == "yedek", d4["son"]
 print("havuz.py sınaması geçti")

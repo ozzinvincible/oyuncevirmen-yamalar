@@ -13,7 +13,10 @@ YAMALAR = "yamalar"
 PARTI = 40
 EN_COK_ISTEK = int(os.environ.get("EN_COK_ISTEK", "120"))
 GH_MODEL = os.environ.get("GH_MODEL", "openai/gpt-4.1-mini")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+# Sırayla denenen modeller: ana model yoğunsa (503) ya da günlük kotası dolduysa sonrakine geçilir
+# (her modelin ücretsiz kotası ayrıdır).
+GEMINI_MODELS = [m.strip() for m in os.environ.get("GEMINI_MODELS", "gemini-flash-latest,gemini-flash-lite-latest").split(",") if m.strip()]
+GEMINI_MODEL = GEMINI_MODELS[0]
 # Ana yaması olmayan oyunların adları (kimlik → ad). Yoksa ad kimlikten üretilir; elle düzeltilebilir.
 ADLAR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oyun-adlari.json")
 OYUN_KIMLIGI = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
@@ -262,7 +265,23 @@ def main():
     def known(gid):
         return bool(gid) and (gid in catalog or (OYUN_KIMLIGI.match(gid) is not None and gid not in YOK_SAY))
 
-    translate = translate_gemini if use_gemini else translate_github
+    def translate(title, lines):
+        return (translate_gemini if use_gemini else translate_github)(title, lines)
+
+    def translate_with_fallback(title, lines):
+        """Gemini'de ana model kalıcı olarak yoğunsa ya da kotası dolduysa sıradaki modelle sürdürür."""
+        global GEMINI_MODEL
+        while True:
+            try:
+                return with_retry(translate, title, lines)
+            except (KotaDoldu, urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
+                transient = not isinstance(e, urllib.error.HTTPError) or e.code in GECICI
+                rest = GEMINI_MODELS[GEMINI_MODELS.index(GEMINI_MODEL) + 1:] if GEMINI_MODEL in GEMINI_MODELS else []
+                if not use_gemini or not transient or not rest:
+                    raise
+                print(f"{GEMINI_MODEL} kullanılamıyor ({str(e)[:120]}); {rest[0]} modeline geçiliyor.")
+                GEMINI_MODEL = rest[0]
+
     print("Çevirmen:", f"Gemini ({GEMINI_MODEL})" if use_gemini else f"GitHub Models ({GH_MODEL})")
 
     # Satırlar id sırasıyla, aynı oyundan 40'lık partiler halinde çevrilir; imleç yalnız bitirilen yere ilerler.
@@ -282,7 +301,7 @@ def main():
         info, pool = game_info(batch_game), pool_of(batch_game)
         lines = [r["metin"] for r in batch]
         try:
-            out = with_retry(translate, info["title"], lines)
+            out = translate_with_fallback(info["title"], lines)
             requests_made += 1
         except KotaDoldu as e:
             print("Kota doldu:", e)
@@ -355,7 +374,7 @@ def main():
         f.write(str(new_cursor))
     done = [v for rid, v in sorted(outcome.items()) if rid <= new_cursor]
     write_status(status, new_cursor, done, {"satir": len(done), "cevrilen": added, "istek": requests_made,
-                                            "durdu": stop_reason})
+                                            "durdu": stop_reason, "model": GEMINI_MODEL if use_gemini else GH_MODEL})
     print(f"Eklenen çeviri: {added}, istek: {requests_made}, yeni imleç: {new_cursor}")
     return 0
 
