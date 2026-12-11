@@ -1,24 +1,34 @@
 {
- "son_calisma": 1796892593,
- "imlec": 974,
- "cevrilen": 909,
+ "son_calisma": 1797004099,
+ "imlec": 1505,
+ "cevrilen": 1420,
  "hazir": 4,
- "elenen": 48,
+ "elenen": 65,
  "son": {
-  "satir": 721,
-  "cevrilen": 669,
-  "istek": 21,
-  "durdu": null,
+  "satir": 528,
+  "cevrilen": 511,
+  "istek": 24,
+  "durdu": "çeviri hatası (HTTP Error 503: Service Unavailable)",
   "model": "gemini-flash-lite-latest"
  },
  "oyunlar": {
+  "avatar-frontiers-of-pandora": {
+   "cevrilen": 50,
+   "hazir": 0,
+   "elenen": 3
+  },
+  "grand-theft-auto-vi": {
+   "cevrilen": 1,
+   "hazir": 0,
+   "elenen": 0
+  },
   "gta-6": {
-   "cevrilen": 886,
+   "cevrilen": 1334,
    "hazir": 3,
-   "elenen": 48
+   "elenen": 62
   },
   "mafia-the-old-country": {
-   "cevrilen": 23,
+   "cevrilen": 35,
    "hazir": 1,
    "elenen": 0
   }
