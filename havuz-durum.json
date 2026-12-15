@@ -1,15 +1,15 @@
 {
- "son_calisma": 1797259297,
- "imlec": 2908,
- "cevrilen": 2655,
+ "son_calisma": 1797363131,
+ "imlec": 2943,
+ "cevrilen": 2686,
  "hazir": 5,
- "elenen": 230,
+ "elenen": 234,
  "son": {
-  "satir": 527,
-  "cevrilen": 435,
-  "istek": 15,
+  "satir": 35,
+  "cevrilen": 31,
+  "istek": 1,
   "durdu": null,
-  "model": "gemini-flash-lite-latest"
+  "model": "gemini-flash-latest"
  },
  "oyunlar": {
   "avatar-frontiers-of-pandora": {
@@ -23,9 +23,9 @@
    "elenen": 0
   },
   "gta-6": {
-   "cevrilen": 1572,
+   "cevrilen": 1603,
    "hazir": 4,
-   "elenen": 114
+   "elenen": 118
   },
   "hogwarts-legacy": {
    "cevrilen": 3,
