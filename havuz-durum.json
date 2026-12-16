@@ -1,12 +1,12 @@
 {
- "son_calisma": 1797363131,
- "imlec": 2943,
- "cevrilen": 2686,
+ "son_calisma": 1797421487,
+ "imlec": 2951,
+ "cevrilen": 2694,
  "hazir": 5,
  "elenen": 234,
  "son": {
-  "satir": 35,
-  "cevrilen": 31,
+  "satir": 8,
+  "cevrilen": 8,
   "istek": 1,
   "durdu": null,
   "model": "gemini-flash-latest"
@@ -23,7 +23,7 @@
    "elenen": 0
   },
   "gta-6": {
-   "cevrilen": 1603,
+   "cevrilen": 1611,
    "hazir": 4,
    "elenen": 118
   },
