@@ -1,15 +1,14 @@
 {
- "son_calisma": 1797486998,
+ "son_calisma": 1797570405,
  "imlec": 3217,
  "cevrilen": 2953,
  "hazir": 5,
  "elenen": 241,
  "son": {
-  "satir": 266,
-  "cevrilen": 259,
-  "istek": 9,
-  "durdu": null,
-  "model": "gemini-flash-latest"
+  "satir": 0,
+  "cevrilen": 0,
+  "istek": 0,
+  "durdu": null
  },
  "oyunlar": {
   "asobi-remote-play": {
