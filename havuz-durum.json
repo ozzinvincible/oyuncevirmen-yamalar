@@ -1,14 +1,15 @@
 {
- "son_calisma": 1797570405,
- "imlec": 3217,
- "cevrilen": 2953,
+ "son_calisma": 1797656383,
+ "imlec": 3252,
+ "cevrilen": 2987,
  "hazir": 5,
- "elenen": 241,
+ "elenen": 242,
  "son": {
-  "satir": 0,
-  "cevrilen": 0,
-  "istek": 0,
-  "durdu": null
+  "satir": 35,
+  "cevrilen": 34,
+  "istek": 2,
+  "durdu": null,
+  "model": "gemini-flash-latest"
  },
  "oyunlar": {
   "asobi-remote-play": {
@@ -42,7 +43,7 @@
    "elenen": 0
   },
   "mortal-kombat-1": {
-   "cevrilen": 20,
+   "cevrilen": 27,
    "hazir": 0,
    "elenen": 0
   },
@@ -50,6 +51,11 @@
    "cevrilen": 432,
    "hazir": 0,
    "elenen": 92
+  },
+  "zero-hour": {
+   "cevrilen": 27,
+   "hazir": 0,
+   "elenen": 1
   }
  }
 }
