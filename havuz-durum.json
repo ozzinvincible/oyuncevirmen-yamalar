@@ -1,13 +1,13 @@
 {
- "son_calisma": 1797656383,
- "imlec": 3252,
- "cevrilen": 2987,
+ "son_calisma": 1797742400,
+ "imlec": 3319,
+ "cevrilen": 3051,
  "hazir": 5,
- "elenen": 242,
+ "elenen": 243,
  "son": {
-  "satir": 35,
-  "cevrilen": 34,
-  "istek": 2,
+  "satir": 65,
+  "cevrilen": 64,
+  "istek": 4,
   "durdu": null,
   "model": "gemini-flash-latest"
  },
@@ -22,13 +22,18 @@
    "hazir": 0,
    "elenen": 23
   },
+  "ea-sports-fc-27": {
+   "cevrilen": 2,
+   "hazir": 0,
+   "elenen": 1
+  },
   "grand-theft-auto-vi": {
    "cevrilen": 1,
    "hazir": 0,
    "elenen": 0
   },
   "gta-6": {
-   "cevrilen": 1829,
+   "cevrilen": 1891,
    "hazir": 4,
    "elenen": 125
   },
