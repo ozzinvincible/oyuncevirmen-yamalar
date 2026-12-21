@@ -1,13 +1,13 @@
 {
- "son_calisma": 1797742400,
- "imlec": 3319,
- "cevrilen": 3051,
+ "son_calisma": 1797832441,
+ "imlec": 3797,
+ "cevrilen": 3499,
  "hazir": 5,
- "elenen": 243,
+ "elenen": 270,
  "son": {
-  "satir": 65,
-  "cevrilen": 64,
-  "istek": 4,
+  "satir": 475,
+  "cevrilen": 448,
+  "istek": 12,
   "durdu": null,
   "model": "gemini-flash-latest"
  },
@@ -33,9 +33,9 @@
    "elenen": 0
   },
   "gta-6": {
-   "cevrilen": 1891,
+   "cevrilen": 2339,
    "hazir": 4,
-   "elenen": 125
+   "elenen": 152
   },
   "hogwarts-legacy": {
    "cevrilen": 3,
