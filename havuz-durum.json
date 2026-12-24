@@ -1,15 +1,15 @@
 {
- "son_calisma": 1798007323,
- "imlec": 4391,
- "cevrilen": 4071,
+ "son_calisma": 1798092893,
+ "imlec": 4431,
+ "cevrilen": 4106,
  "hazir": 9,
- "elenen": 288,
+ "elenen": 292,
  "son": {
-  "satir": 168,
-  "cevrilen": 165,
-  "istek": 6,
+  "satir": 39,
+  "cevrilen": 35,
+  "istek": 4,
   "durdu": null,
-  "model": "gemini-flash-lite-latest"
+  "model": "gemini-flash-latest"
  },
  "oyunlar": {
   "1000x": {
@@ -43,9 +43,14 @@
    "elenen": 7
   },
   "gta-6": {
-   "cevrilen": 2692,
+   "cevrilen": 2713,
    "hazir": 8,
-   "elenen": 157
+   "elenen": 158
+  },
+  "gta-6-pc": {
+   "cevrilen": 6,
+   "hazir": 0,
+   "elenen": 0
   },
   "hogwarts-legacy": {
    "cevrilen": 3,
@@ -61,6 +66,11 @@
    "cevrilen": 27,
    "hazir": 0,
    "elenen": 0
+  },
+  "red-dead-redemption-2": {
+   "cevrilen": 8,
+   "hazir": 0,
+   "elenen": 3
   },
   "the-witcher-3-wild-hunt-remastered": {
    "cevrilen": 1,
