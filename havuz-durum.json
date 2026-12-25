@@ -1,15 +1,15 @@
 {
- "son_calisma": 1798092893,
- "imlec": 4431,
- "cevrilen": 4106,
+ "son_calisma": 1798178471,
+ "imlec": 4563,
+ "cevrilen": 4216,
  "hazir": 9,
- "elenen": 292,
+ "elenen": 313,
  "son": {
-  "satir": 39,
-  "cevrilen": 35,
+  "satir": 131,
+  "cevrilen": 110,
   "istek": 4,
   "durdu": null,
-  "model": "gemini-flash-latest"
+  "model": "gemini-flash-lite-latest"
  },
  "oyunlar": {
   "1000x": {
@@ -43,9 +43,9 @@
    "elenen": 7
   },
   "gta-6": {
-   "cevrilen": 2713,
+   "cevrilen": 2823,
    "hazir": 8,
-   "elenen": 158
+   "elenen": 179
   },
   "gta-6-pc": {
    "cevrilen": 6,
