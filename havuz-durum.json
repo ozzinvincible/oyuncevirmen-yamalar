@@ -1,13 +1,13 @@
 {
- "son_calisma": 1798178471,
- "imlec": 4563,
- "cevrilen": 4216,
+ "son_calisma": 1798264794,
+ "imlec": 4865,
+ "cevrilen": 4481,
  "hazir": 9,
- "elenen": 313,
+ "elenen": 348,
  "son": {
-  "satir": 131,
-  "cevrilen": 110,
-  "istek": 4,
+  "satir": 300,
+  "cevrilen": 265,
+  "istek": 17,
   "durdu": null,
   "model": "gemini-flash-lite-latest"
  },
@@ -43,9 +43,9 @@
    "elenen": 7
   },
   "gta-6": {
-   "cevrilen": 2823,
+   "cevrilen": 3019,
    "hazir": 8,
-   "elenen": 179
+   "elenen": 213
   },
   "gta-6-pc": {
    "cevrilen": 6,
@@ -68,9 +68,9 @@
    "elenen": 0
   },
   "red-dead-redemption-2": {
-   "cevrilen": 8,
+   "cevrilen": 77,
    "hazir": 0,
-   "elenen": 3
+   "elenen": 4
   },
   "the-witcher-3-wild-hunt-remastered": {
    "cevrilen": 1,
