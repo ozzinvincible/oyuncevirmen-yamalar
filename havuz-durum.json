@@ -1,15 +1,15 @@
 {
- "son_calisma": 1798264794,
- "imlec": 4865,
- "cevrilen": 4481,
+ "son_calisma": 1798350119,
+ "imlec": 4964,
+ "cevrilen": 4572,
  "hazir": 9,
- "elenen": 348,
+ "elenen": 355,
  "son": {
-  "satir": 300,
-  "cevrilen": 265,
-  "istek": 17,
+  "satir": 98,
+  "cevrilen": 91,
+  "istek": 3,
   "durdu": null,
-  "model": "gemini-flash-lite-latest"
+  "model": "gemini-flash-latest"
  },
  "oyunlar": {
   "1000x": {
@@ -27,6 +27,11 @@
    "hazir": 0,
    "elenen": 23
   },
+  "doom-eternal": {
+   "cevrilen": 21,
+   "hazir": 0,
+   "elenen": 4
+  },
   "ea-sports-fc-27": {
    "cevrilen": 2,
    "hazir": 0,
@@ -43,9 +48,9 @@
    "elenen": 7
   },
   "gta-6": {
-   "cevrilen": 3019,
+   "cevrilen": 3089,
    "hazir": 8,
-   "elenen": 213
+   "elenen": 216
   },
   "gta-6-pc": {
    "cevrilen": 6,
