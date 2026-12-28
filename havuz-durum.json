@@ -1,15 +1,15 @@
 {
- "son_calisma": 1798350119,
- "imlec": 4964,
- "cevrilen": 4572,
- "hazir": 9,
- "elenen": 355,
+ "son_calisma": 1798440712,
+ "imlec": 5406,
+ "cevrilen": 4972,
+ "hazir": 10,
+ "elenen": 393,
  "son": {
-  "satir": 98,
-  "cevrilen": 91,
-  "istek": 3,
+  "satir": 439,
+  "cevrilen": 400,
+  "istek": 19,
   "durdu": null,
-  "model": "gemini-flash-latest"
+  "model": "gemini-flash-lite-latest"
  },
  "oyunlar": {
   "1000x": {
@@ -21,6 +21,11 @@
    "cevrilen": 41,
    "hazir": 0,
    "elenen": 0
+  },
+  "assassins-creed-odyssey": {
+   "cevrilen": 20,
+   "hazir": 0,
+   "elenen": 1
   },
   "avatar-frontiers-of-pandora": {
    "cevrilen": 592,
@@ -38,7 +43,7 @@
    "elenen": 1
   },
   "grand-theft-auto-vi": {
-   "cevrilen": 1,
+   "cevrilen": 2,
    "hazir": 0,
    "elenen": 0
   },
@@ -48,9 +53,9 @@
    "elenen": 7
   },
   "gta-6": {
-   "cevrilen": 3089,
-   "hazir": 8,
-   "elenen": 216
+   "cevrilen": 3416,
+   "hazir": 9,
+   "elenen": 253
   },
   "gta-6-pc": {
    "cevrilen": 6,
@@ -73,7 +78,7 @@
    "elenen": 0
   },
   "red-dead-redemption-2": {
-   "cevrilen": 77,
+   "cevrilen": 129,
    "hazir": 0,
    "elenen": 4
   },
