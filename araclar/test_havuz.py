@@ -29,6 +29,7 @@ def run(rows, names=None, tmp=None):
     havuz.translate_gemini = lambda title, lines, *a: (seen_titles.append(title), [f"TR: {l}" for l in lines])[1]
     havuz.time.sleep = lambda s: None
     os.environ["GEMINI_API_KEY"] = "test"
+    os.environ.pop("ANTHROPIC_API_KEY", None)
     old = os.getcwd()
     os.chdir(tmp)
     try:
@@ -223,7 +224,7 @@ sys_, user = havuz.prompt("Grand Theft Auto VI", ["Lucia, use fast travel."], g,
 assert "Lucia" in sys_ and "fast travel = hızlı seyahat" in sys_ and "Vice City" not in sys_, sys_
 assert "Hey. → Selam." in sys_ and "Varsayılan hitap" in sys_, sys_
 calls, contexts, reviews = [], [], []
-def tr5(title, lines, guide=None, context=None):
+def tr5(title, lines, guide=None, context=None, similar=None):
     calls.append(list(lines)); contexts.append(context)
     return ["Lusiya, gel." if l.startswith("Lucia") else f"TR: {l}" for l in lines]
 def rv5(title, items, guide=None):
@@ -245,4 +246,68 @@ assert p5[havuz.key("Reloading!")] == "Şarjör değiştiriyorum!", p5  # hazır
 assert p5[havuz.key("Lucia, come here.")] == "Lucia, gel.", p5      # editör düzeltti
 assert calls[0] == ["Lucia, come here."] and len(reviews) == 1, (calls, reviews)
 assert contexts[0] is None and contexts[1] == [("Reloading!", "Şarjör değiştiriyorum!"), ("Lucia, come here.", "Lucia, gel.")], contexts
+
+havuz.PARTI = 40
+# Claude: önce o çevirir, benzer eski satırları görür, tutarsız eski çevirileri düzeltir; olmazsa Gemini sürdürür.
+EN = ["Add to the trunk now.", "Add to the trunk nov.", "I can do that for you, man.", "I can't do that for you, man."]
+ESKI = ["Bagaja ekle şimdi.", "Sepete at gitsin.", "Bunu senin için yaparım.", "Bunu yapamam."]
+
+
+def claude_run(translate, audit, rows=None, gemini=None, tmp=None):
+    if tmp is None:
+        tmp = tempfile.mkdtemp(prefix="havuz-test-")
+        os.makedirs(os.path.join(tmp, "yamalar"))
+        write_pack(os.path.join(tmp, "yamalar", "pool-ghost.json.gz"),
+                   {"format": 2, "id": "pool-ghost", "title": "Ghost (ek satırlar)",
+                    "entries": {havuz.key(e): t for e, t in zip(EN, ESKI)}})
+        with open(os.path.join(tmp, "havuz-imleci.txt"), "w") as f:
+            f.write("4")
+    every = [{"id": i + 1, "oyun": "ghost", "metin": e} for i, e in enumerate(EN)] + (rows or [])
+    def fetch(url, body=None, headers=None, timeout=240):
+        after = int(url.split("sonra=")[1].split("&")[0])
+        return {"satirlar": [r for r in every if r["id"] > after], "toplam": len(every)}
+    havuz.http_json, havuz.translate_claude, havuz.audit_claude = fetch, translate, audit
+    havuz.translate_gemini = gemini or (lambda *a: (_ for _ in ()).throw(AssertionError("Gemini çağrılmamalı")))
+    os.environ["ANTHROPIC_API_KEY"] = "test"
+    old = os.getcwd(); os.chdir(tmp)
+    try:
+        assert havuz.main() == 0
+    finally:
+        os.chdir(old)
+        del os.environ["ANTHROPIC_API_KEY"]
+    return tmp
+
+
+seen_similar, audits = [], []
+def tr6(title, lines, guide=None, context=None, similar=None):
+    seen_similar.append(similar)
+    return [f"TR: {l}" for l in lines]
+def au6(title, groups, guide=None):
+    audits.append(groups)
+    return ["Bagaja ekle." if "trunk" in en else tr for g in groups for en, tr in g]
+yeni = [{"id": 5, "oyun": "ghost", "metin": "Add to the trunk, now!!", "sayi": 1},
+        {"id": 6, "oyun": "ghost", "metin": "Add to the trunk mow.", "sayi": 1}]
+tmp6 = claude_run(tr6, au6, yeni)
+assert ("Add to the trunk now.", "Bagaja ekle şimdi.") in seen_similar[0], seen_similar
+p6 = read(tmp6, "pool-ghost.json.gz")["entries"]
+assert {p6[havuz.key(e)] for e in (EN[0], EN[1], "Add to the trunk mow.")} == {"Bagaja ekle."}, p6
+assert p6[havuz.key(EN[2])] == ESKI[2] and p6[havuz.key(EN[3])] == ESKI[3], p6  # farklı anlam korunur
+assert durum(tmp6)["son"]["tutarlilik"] == 3 and durum(tmp6)["imlec"] == 6, durum(tmp6)
+# Aynı öbek ertesi gece yeniden sorulmaz; yeni satır olmasa da çalışma sorunsuz biter.
+n = len(audits)
+claude_run(tr6, au6, yeni, tmp=tmp6)
+assert len(audits) == n, audits[n:]
+
+# Kredi biterse parti Gemini ile sürer ve denetim yapılmaz; Gemini yoksa satırlar bekler.
+def broke(*a, **k):
+    raise havuz.ClaudeOlmadi("kredi bitti")
+def no_audit(*a, **k):
+    raise AssertionError("denetim yapılmamalı")
+tmp7 = claude_run(broke, no_audit, yeni, gemini=lambda title, lines, *a: [f"G: {l}" for l in lines])
+assert read(tmp7, "pool-ghost.json.gz")["entries"][havuz.key("Add to the trunk mow.")] == "G: Add to the trunk mow."
+assert durum(tmp7)["son"]["claude"] == "kredi bitti", durum(tmp7)
+key_ = os.environ.pop("GEMINI_API_KEY")
+tmp8 = claude_run(broke, no_audit, yeni)
+os.environ["GEMINI_API_KEY"] = key_
+assert durum(tmp8)["imlec"] == 5 and durum(tmp8)["son"]["durdu"], durum(tmp8)
 print("havuz.py sınaması geçti")

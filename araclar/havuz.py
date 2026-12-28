@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Topluluk havuzu: oyuncevirmen.com'da biriken, yamada olmayan satırları alır, çevirir ve oyunun ek satır
-yamasına (yamalar/pool-<oyun>.json.gz) ekler. Ücretsiz çalışır: çevirmen Gemini (GEMINI_API_KEY
-sırrı, AI Studio'nun ücretsiz anahtarı; faturalandırma açılmadıkça ücret çıkmaz). Kota dolunca durur; kalan satırlar bir sonraki çalışmada çevrilir."""
-import gzip, hashlib, json, os, re, sys, time, unicodedata, urllib.request, urllib.error
+yamasına (yamalar/pool-<oyun>.json.gz) ekler. Asıl çevirmen Claude (ANTHROPIC_API_KEY sırrı, Max planının aylık API
+kredisi). Claude yoksa, kredisi ya da günlük tavanı dolduysa Gemini (GEMINI_API_KEY, ücretsiz) sürdürür. İkisi de
+durursa kalan satırlar bir sonraki çalışmada çevrilir. Claude ayrıca birbirine benzeyip farklı çevrilmiş eski satırları
+düzeltir (tutarlılık denetimi)."""
+import collections, difflib, gzip, hashlib, json, os, re, sys, time, unicodedata, urllib.request, urllib.error
 
 HAVUZ_URL = os.environ.get("HAVUZ_URL", "https://oyuncevirmen.com/api/havuz.php")
 IMLEC = "havuz-imleci.txt"
@@ -17,6 +19,13 @@ GH_MODEL = os.environ.get("GH_MODEL", "openai/gpt-4.1-mini")
 # (her modelin ücretsiz kotası ayrıdır).
 GEMINI_MODELS = [m.strip() for m in os.environ.get("GEMINI_MODELS", "gemini-flash-latest,gemini-flash-lite-latest").split(",") if m.strip()]
 GEMINI_MODEL = GEMINI_MODELS[0]
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-5-6")
+CLAUDE_FIYAT = (4.0, 20.0)  # model değişirse güncelle: milyon token başına girdi, çıktı (dolar)
+CLAUDE_GUNLUK_USD = float(os.environ.get("CLAUDE_GUNLUK_USD", "3"))  # bir çalışmanın tavanı; ayda en çok ~93 dolar
+# Denetlenen satır öbekleri: aynı öbek her gece yeniden sorulmasın.
+DENETIM = "havuz-denetim.json"
+BENZER = 0.88  # bu kadar benzeyen iki İngilizce satır aynı satırın iki okunuşu sayılır
+FARKLI = 0.75  # çevirileri bundan az benziyorsa tutarsız
 # Ana yaması olmayan oyunların adları (kimlik → ad). Yoksa ad kimlikten üretilir; elle düzeltilebilir.
 ADLAR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oyun-adlari.json")
 OYUN_KIMLIGI = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
@@ -154,12 +163,80 @@ def check(en, tr, guide):
     return issues
 
 
-def prompt(title, lines, guide=None, context=None):
+class Dizin:
+    """Bir oyunun çevrilmiş satırları; benzer İngilizce satırı bulmak için sözcük dizini."""
+
+    def __init__(self):
+        self.pairs, self.norm, self.words = [], [], collections.defaultdict(list)
+
+    def add(self, en, tr):
+        i = len(self.pairs)
+        self.pairs.append((en, tr))
+        self.norm.append(normalize(en))
+        for w in set(self.norm[i].split()):
+            self.words[w].append(i)
+
+    def near(self, text, least):
+        """[(benzerlik, sıra)], en benzer önce. Çok sık geçen sözcükler aday üretmez."""
+        n = normalize(text)
+        words = set(n.split())
+        found = collections.Counter(i for w in words if len(self.words.get(w, ())) < 400 for i in self.words.get(w, ()))
+        out = []
+        for i, common in found.items():
+            if common < 0.5 * max(len(words), len(set(self.norm[i].split()))):
+                continue
+            ratio = difflib.SequenceMatcher(None, n, self.norm[i], autojunk=False).ratio()
+            if ratio >= least:
+                out.append((ratio, i))
+        return sorted(out, reverse=True)
+
+
+def similar_lines(index, lines, limit=30):
+    """Yeni satırlara benzeyen, daha önce çevrilmiş satırlar (satır başına en çok iki)."""
+    out = []
+    for line in lines:
+        for _, i in index.near(line, 0.7)[:2]:
+            if index.pairs[i] not in out:
+                out.append(index.pairs[i])
+    return out[:limit]
+
+
+def inconsistent_groups(index, guide):
+    """Birbirine çok benzeyip farklı çevrilmiş satır öbekleri ve sözlük kuralına uymayan tek satırlar."""
+    parent = list(range(len(index.pairs)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    bad = {i for i, (en, tr) in enumerate(index.pairs) if check(en, tr, guide)}
+    for i, (en, tr) in enumerate(index.pairs):
+        for _, j in index.near(en, BENZER):
+            if j <= i:
+                continue
+            parent[root(j)] = root(i)
+            if difflib.SequenceMatcher(None, normalize(tr), normalize(index.pairs[j][1]), autojunk=False).ratio() < FARKLI:
+                bad.update((i, j))
+    groups = collections.defaultdict(list)
+    for i in range(len(index.pairs)):
+        groups[root(i)].append(i)
+    return [[index.pairs[i] for i in g] for g in groups.values() if any(i in bad for i in g)]
+
+
+def group_id(group):
+    return hashlib.sha256("|".join(sorted(key(en) for en, _ in group)).encode()).hexdigest()[:16]
+
+
+def prompt(title, lines, guide=None, context=None, similar=None):
     system = (f"Sen \"{title}\" oyununun profesyonel Türkçe altyazı çevirmenisin. Sana oyundaki İngilizce diyalog "
               "satırları JSON dizisi olarak verilecek. Her birini doğal, akıcı, oyuncuların konuştuğu gibi Türkçe "
               "altyazıya çevir. Karakter, yer, marka ve görev adlarını çevirme. Argo ve küfrün tonunu koru. Anlamı "
               "eklemeden ya da kısaltmadan ver. Satırlar oyundaki sırayla gelir: bağlamı kullan, aynı ifadeyi her "
-              "yerde aynı çevir, bir karakterin hitabı (sen/siz) sahne boyunca değişmesin.")
+              "yerde aynı çevir, bir karakterin hitabı (sen/siz) sahne boyunca değişmesin. Satırlar ekrandan okunduğu "
+              "için harfleri bozuk ya da ucu kesik olabilir: asıl cümleyi anla, onu düzgün Türkçeyle çevir, bozukluğu "
+              "çeviriye taşıma. Ne dediği anlaşılamayan satır için uydurma, boş dize ver.")
     if guide:
         text = " ".join(lines)
         keep = [k for k in guide["keep"] if _has(text, k)]
@@ -173,6 +250,9 @@ def prompt(title, lines, guide=None, context=None):
     if context:
         system += ("\nBağlam, hemen önceki satırlar ve çevirileri (bunları çevirme, yalnız tutarlılık için):\n"
                    + "\n".join(f"{en} → {tr}" for en, tr in context))
+    if similar:
+        system += ("\nDaha önce çevrilmiş benzer satırlar (aynı cümlenin başka okunuşuysa aynı çeviriyi kullan; "
+                   "eski çeviri belirgin yanlışsa doğrusunu yaz):\n" + "\n".join(f"{en} → {tr}" for en, tr in similar))
     system += ("\nYalnız şu biçimde JSON döndür: {\"ceviriler\": [\"...\", ...]} — dizi girdiyle aynı uzunlukta ve "
                "aynı sırada olmalı.")
     return system, json.dumps(lines, ensure_ascii=False)
@@ -188,8 +268,101 @@ def review_prompt(title, items, guide=None):
     return system, json.dumps([{"en": en, "taslak": tr, "sorunlar": iss} for en, tr, iss in items], ensure_ascii=False)
 
 
-def translate_github(title, lines, guide=None, context=None):
-    return _github(*prompt(title, lines, guide, context))
+def audit_prompt(title, groups, guide=None):
+    system = (f"Sen \"{title}\" oyununun Türkçe altyazı editörüsün. Sana öbekler halinde İngilizce satırlar ve şimdiki "
+              "çevirileri verilecek. Bir öbekteki satırlar birbirine çok benziyor; çoğu, aynı cümlenin ekrandan farklı "
+              "(harfi bozuk, ucu kesik) okunmuş hali. Öbekteki okunuşları karşılaştırıp asıl cümleyi bul ve anlama en "
+              "yakın, doğal çeviriyi yaz. Aynı cümlenin okunuşları aynı çeviriyi alsın. Gerçekten farklı şey söyleyen "
+              "satırları (olumlu/olumsuz, farklı sayı, ad ya da yön) birbirine benzetme. Zaten doğru olan çeviriyi "
+              "değiştirme.")
+    if guide:
+        text = " ".join(en for g in groups for en, _ in g)
+        keep = [k for k in guide["keep"] if _has(text, k)]
+        terms = {k: v for k, v in guide["terms"].items() if _has(text, k)}
+        if keep:
+            system += "\nAynen bırakılacak adlar: " + ", ".join(keep) + "."
+        if terms:
+            system += "\nSabit terimler: " + "; ".join(f"{k} = {v}" for k, v in terms.items()) + "."
+        if guide["rules"]:
+            system += "\nKurallar:\n- " + "\n- ".join(guide["rules"])
+    system += ("\nYalnız şu biçimde JSON döndür: {\"ceviriler\": [\"...\", ...]} — bütün öbeklerin bütün satırları için "
+               "birer çeviri, girdideki sırayla tek dizide.")
+    return system, json.dumps([[{"en": en, "tr": tr} for en, tr in g] for g in groups], ensure_ascii=False)
+
+
+class ClaudeOlmadi(Exception):
+    """Claude bu isteği yapamadı. kalici: bu çalışmada yeniden denemenin anlamı yok (anahtar, kredi, tavan)."""
+
+    def __init__(self, message, kalici=True):
+        super().__init__(message)
+        self.kalici = kalici
+
+
+_claude_client = None
+claude_usd = 0.0  # bu çalışmada harcanan (yaklaşık)
+
+
+def _claude(system, user, count):
+    """Çeviri dizisini döndürür. Geçici hataları (429, 5xx, bağlantı) SDK kendisi yeniden dener."""
+    global _claude_client, claude_usd
+    try:
+        import anthropic
+    except ImportError:
+        raise ClaudeOlmadi("anthropic paketi kurulu değil")
+    if _claude_client is None:
+        _claude_client = anthropic.Anthropic(max_retries=4)
+    problem = ""
+    for _ in range(2):  # şemaya ya da satır sayısına uymayan yanıt bir kez daha sorulur
+        if claude_usd >= CLAUDE_GUNLUK_USD:
+            raise ClaudeOlmadi(f"günlük tavan doldu ({CLAUDE_GUNLUK_USD:g} dolar)")
+        try:
+            res = _claude_client.beta.messages.create(
+                model=CLAUDE_MODEL, max_tokens=16000, system=system,
+                messages=[{"role": "user", "content": user}],
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+                output_config={"effort": "medium", "format": {"type": "json_schema", "schema": {
+                    "type": "object", "required": ["ceviriler"], "additionalProperties": False,
+                    "properties": {"ceviriler": {"type": "array", "items": {"type": "string"}}}}}})
+        except anthropic.AuthenticationError:
+            raise ClaudeOlmadi("anahtar geçersiz")
+        except anthropic.RateLimitError as e:
+            raise ClaudeOlmadi(f"hız ya da harcama sınırı ({str(e)[:120]})")
+        except anthropic.APIStatusError as e:  # kredi bitince 400 "credit balance is too low" gelir
+            raise ClaudeOlmadi(f"HTTP {e.status_code} ({str(e)[:160]})")
+        except anthropic.APIConnectionError as e:
+            raise ClaudeOlmadi(f"bağlantı hatası ({str(e)[:120]})")
+        u = res.usage
+        claude_usd += ((u.input_tokens or 0) * CLAUDE_FIYAT[0] + (u.output_tokens or 0) * CLAUDE_FIYAT[1]) / 1e6
+        if res.stop_reason == "refusal":
+            raise ClaudeOlmadi("model bu partiyi reddetti", kalici=False)
+        if res.stop_reason != "end_turn":
+            problem = f"yanıt yarım kaldı ({res.stop_reason})"
+            continue
+        try:
+            out = json.loads([b.text for b in res.content if b.type == "text"][-1])["ceviriler"]
+        except (ValueError, KeyError, IndexError):
+            problem = "bozuk yanıt"
+            continue
+        if len(out) == count:
+            return out
+        problem = f"{count} yerine {len(out)} çeviri geldi"
+    raise ClaudeOlmadi(problem, kalici=False)
+
+
+def translate_claude(title, lines, guide=None, context=None, similar=None):
+    return _claude(*prompt(title, lines, guide, context, similar), len(lines))
+
+
+def review_claude(title, items, guide=None):
+    return _claude(*review_prompt(title, items, guide), len(items))
+
+
+def audit_claude(title, groups, guide=None):
+    return _claude(*audit_prompt(title, groups, guide), sum(map(len, groups)))
+
+
+def translate_github(title, lines, guide=None, context=None, similar=None):
+    return _github(*prompt(title, lines, guide, context, similar))
 
 
 def review_github(title, items, guide=None):
@@ -212,8 +385,8 @@ def _github(system, user):
     return json.loads(res["choices"][0]["message"]["content"]).get("ceviriler")
 
 
-def translate_gemini(title, lines, guide=None, context=None):
-    return _gemini(*prompt(title, lines, guide, context))
+def translate_gemini(title, lines, guide=None, context=None, similar=None):
+    return _gemini(*prompt(title, lines, guide, context, similar))
 
 
 def review_gemini(title, items, guide=None):
@@ -306,17 +479,33 @@ def write_status(old, cursor, outcomes, run):
         f.write("\n")
 
 
+def past_rows(until):
+    """İmlecin geçtiği (daha önce işlenmiş) satırlar. İngilizceleri yamada durmaz, yalnız havuzda vardır."""
+    rows, after = [], 0
+    while after < until:
+        part = http_json(f"{HAVUZ_URL}?sonra={after}&adet=5000", timeout=60).get("satirlar") or []
+        rows += [r for r in part if int(r["id"]) <= until]
+        if len(part) < 5000:
+            break
+        after = int(part[-1]["id"])
+    return rows
+
+
 def main():
+    global claude_usd
+    claude_usd = 0.0
     status = read_status()
     if os.environ.get("HAVUZ_YEDEK") == "true" and int(status.get("son_calisma") or 0) > time.time() - YEDEK_ARALIK:
         print("Yedek zamanlama: ana çalışma zaten yapılmış, çıkılıyor.")
         return 0
     use_gemini = bool(os.environ.get("GEMINI_API_KEY"))
-    if not use_gemini and not os.environ.get("HAVUZ_GITHUB_MODELS"):
-        print("GEMINI_API_KEY sırrı yok: çeviri atlandı, satırlar havuzda bekliyor.")
+    use_github = not use_gemini and bool(os.environ.get("HAVUZ_GITHUB_MODELS"))
+    use_claude = bool(os.environ.get("ANTHROPIC_API_KEY"))
+    if not (use_claude or use_gemini or use_github):
+        print("ANTHROPIC_API_KEY ve GEMINI_API_KEY sırları yok: çeviri atlandı, satırlar havuzda bekliyor.")
         return 0
     if os.environ.get("HAVUZ_DENEME") == "true":
-        fn = translate_gemini if use_gemini else translate_github
+        fn = translate_claude if use_claude else translate_gemini if use_gemini else translate_github
         out = fn("Marvel's Spider-Man 2", ["We have to find Kraven before he hunts again.",
                                           "Hey, Miles, you good? That was a close one."])
         print("Deneme çevirisi:", json.dumps(out, ensure_ascii=False))
@@ -337,7 +526,7 @@ def main():
         return 0
     rows = got.get("satirlar") or []
     print(f"Havuzda {len(rows)} yeni satır (imleç {cursor}, toplam {got.get('toplam')}).")
-    if not rows:
+    if not rows and not use_claude:
         write_status(status, cursor, [], {"satir": 0, "cevrilen": 0, "istek": 0, "durdu": None})
         return 0
 
@@ -375,8 +564,29 @@ def main():
     def review(*args):
         return (review_gemini if use_gemini else review_github)(*args)
 
+    claude_off = None  # Claude bu çalışmada bırakıldıysa nedeni
+    used = collections.Counter()  # çevirmen → istek
+
     def translate_with_fallback(*args, fn=translate):
-        """Gemini'de ana model kalıcı olarak yoğunsa ya da kotası dolduysa sıradaki modelle sürdürür."""
+        """Önce Claude; olmazsa Gemini. Gemini'de ana model yoğunsa ya da kotası dolduysa sıradaki modelle sürdürür."""
+        global GEMINI_MODEL
+        nonlocal claude_off
+        if use_claude and not claude_off:
+            try:
+                out = (translate_claude if fn is translate else review_claude)(*args)
+                used[CLAUDE_MODEL] += 1
+                return out
+            except ClaudeOlmadi as e:
+                print("Claude:", e)
+                if e.kalici:
+                    claude_off = str(e)
+        if not (use_gemini or use_github):
+            raise KotaDoldu(f"Claude: {claude_off or 'parti çevrilemedi'}")
+        out = other_engine(*args, fn=fn)
+        used[GEMINI_MODEL if use_gemini else GH_MODEL] += 1
+        return out
+
+    def other_engine(*args, fn):
         global GEMINI_MODEL
         while True:
             try:
@@ -389,7 +599,26 @@ def main():
                 print(f"{GEMINI_MODEL} kullanılamıyor ({str(e)[:120]}); {rest[0]} modeline geçiliyor.")
                 GEMINI_MODEL = rest[0]
 
-    print("Çevirmen:", f"Gemini ({GEMINI_MODEL})" if use_gemini else f"GitHub Models ({GH_MODEL})")
+    # Oyunların çevrilmiş satırları (İngilizcesi havuzdan, Türkçesi yamadan): tutarlılık bunlara bakılarak sağlanır.
+    past = collections.defaultdict(list)
+    try:
+        for r in past_rows(cursor):
+            past[r.get("oyun")].append((r.get("metin") or "").strip())
+    except Exception as e:
+        print(f"Eski satırlar okunamadı ({e}); benzer satırlara bakılmadan sürüyor.")
+    indexes = {}
+
+    def index_of(gid):
+        if gid not in indexes:
+            indexes[gid] = Dizin()
+            if known(gid):
+                entries = pool_of(gid)["entries"]
+                for en in past.get(gid, ()):
+                    if key(en) in entries:
+                        indexes[gid].add(en, entries[key(en)])
+        return indexes[gid]
+
+    print("Çevirmen:", f"Claude ({CLAUDE_MODEL})" if use_claude else f"Gemini ({GEMINI_MODEL})" if use_gemini else f"GitHub Models ({GH_MODEL})")
 
     # Satırlar id sırasıyla, aynı oyundan 40'lık partiler halinde çevrilir; imleç yalnız bitirilen yere ilerler.
     requests_made, added, new_cursor = 0, 0, cursor
@@ -415,7 +644,8 @@ def main():
             out = [guide["lines"].get(normalize(l).lower()) for l in lines]
             ask = [i for i, t in enumerate(out) if t is None]
             if ask:
-                got = translate_with_fallback(info["title"], [lines[i] for i in ask], guide, context.get(batch_game))
+                got = translate_with_fallback(info["title"], [lines[i] for i in ask], guide, context.get(batch_game),
+                                              similar_lines(index_of(batch_game), [lines[i] for i in ask]))
                 requests_made += 1
                 if isinstance(got, list) and len(got) == len(ask):
                     for i, t in zip(ask, got):
@@ -454,6 +684,7 @@ def main():
                 pool["entries"][key(en)] = out[i].strip()
                 pool["keys"].add(key(en))
                 pool["changed"] = True
+                index_of(batch_game).add(en, out[i].strip())
                 added += 1
                 outcome[r["id"]] = (batch_game, "cevrilen")
         if ok:
@@ -461,7 +692,8 @@ def main():
                                    if plausible(lines[i], out[i])][-BAGLAM:]
         new_cursor = batch[-1]["id"]
         batch, batch_game = [], None
-        time.sleep(13)  # dakikada en çok ~4-5 istek (ücretsiz sınırın altında)
+        if not use_claude or claude_off:
+            time.sleep(13)  # dakikada en çok ~4-5 istek (ücretsiz sınırın altında)
         return True
 
     for r in rows:
@@ -483,9 +715,41 @@ def main():
                 break
         batch.append(r)
         batch_game = gid
-    if not stopped:
+    if not stopped and rows:
         if flush() and not stopped:
             new_cursor = max(new_cursor, rows[-1]["id"])
+
+    # Tutarlılık denetimi: benzer satırların farklı çevirileri ve sözlüğe uymayanlar Claude'a öbek öbek sorulur.
+    fixed_count = 0
+    if use_claude and not claude_off:
+        seen = set(_read_json(DENETIM).get("obekler") or [])
+        before = len(seen)
+        for gid in sorted(g for g in set(past) | set(indexes) if known(g)):
+            guide, pool = load_guide(gid), pool_of(gid)
+            groups = [g[i:i + PARTI] for g in inconsistent_groups(index_of(gid), guide) for i in range(0, len(g), PARTI)]
+            groups = [g for g in groups if group_id(g) not in seen]
+            while groups and not claude_off:
+                part = [groups.pop(0)]
+                while groups and sum(map(len, part)) + len(groups[0]) <= PARTI:
+                    part.append(groups.pop(0))
+                try:
+                    out = audit_claude(game_info(gid)["title"], part, guide)
+                    used[CLAUDE_MODEL] += 1
+                except ClaudeOlmadi as e:
+                    print("Claude (denetim):", e)
+                    if e.kalici:
+                        claude_off = str(e)
+                    continue
+                for (en, old_tr), t in zip([p for g in part for p in g], out):
+                    if plausible(en, t) and t.strip() != old_tr and len(check(en, t, guide)) <= len(check(en, old_tr, guide)):
+                        pool["entries"][key(en)] = t.strip()
+                        pool["changed"] = True
+                        fixed_count += 1
+                seen.update(map(group_id, part))
+        if len(seen) != before:
+            with open(DENETIM, "w", encoding="utf-8") as f:
+                json.dump({"obekler": sorted(seen)}, f, indent=0)
+                f.write("\n")
 
     for gid, pool in pools.items():
         if not pool["changed"]:
@@ -508,8 +772,12 @@ def main():
         f.write(str(new_cursor))
     done = [v for rid, v in sorted(outcome.items()) if rid <= new_cursor]
     write_status(status, new_cursor, done, {"satir": len(done), "cevrilen": added, "istek": requests_made,
-                                            "durdu": stop_reason, "model": GEMINI_MODEL if use_gemini else GH_MODEL})
-    print(f"Eklenen çeviri: {added}, editörde düzeltilen: {reviewed}, istek: {requests_made}, yeni imleç: {new_cursor}")
+                                            "durdu": stop_reason, "tutarlilik": fixed_count,
+                                            "dolar": round(claude_usd, 3), "claude": claude_off,
+                                            "model": used.most_common(1)[0][0] if used else
+                                            CLAUDE_MODEL if use_claude else GEMINI_MODEL if use_gemini else GH_MODEL})
+    print(f"Eklenen çeviri: {added}, editörde düzeltilen: {reviewed}, tutarlılık için düzeltilen: "
+          f"{fixed_count}, Claude: {claude_usd:.2f} dolar, istek: {requests_made}, yeni imleç: {new_cursor}")
     return 0
 
 

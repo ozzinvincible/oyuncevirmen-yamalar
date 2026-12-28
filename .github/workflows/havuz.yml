@@ -1,8 +1,9 @@
 name: Topluluk havuzu
 
-# Her gece (03:07 TSİ, yedeği 04:37) oyuncuların gönderdiği, yamada olmayan satırları oyuncevirmen.com'dan alır, ücretsiz bir modelle çevirir
+# Her gece (03:07 TSİ, yedeği 04:37) oyuncuların gönderdiği, yamada olmayan satırları oyuncevirmen.com'dan alır, çevirir
 # ve oyunun ek satır yamasına (yamalar/pool-<oyun>.json.gz) ekler; ardından "Yamaları yayınla"yı çalıştırır.
-# Çevirmen Gemini: GEMINI_API_KEY sırrı (AI Studio'nun ücretsiz anahtarı). Sır yoksa satırlar havuzda bekler.
+# Çevirmen Claude: ANTHROPIC_API_KEY sırrı (Max planının aylık API kredisi; gecelik tavan CLAUDE_GUNLUK_USD).
+# Yedeği Gemini: GEMINI_API_KEY sırrı (AI Studio'nun ücretsiz anahtarı). İkisi de yoksa satırlar havuzda bekler.
 on:
   # GitHub tam saat başındaki zamanlamaları yoğunlukta atlayabiliyor (10 Aralık 03:00 hiç çalışmadı):
   # ana çalışma 03:07'de, yedeği 04:37'de. Yedek, ana çalışma yapıldıysa hiçbir şeye dokunmaz.
@@ -32,11 +33,19 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_GUNLUK_USD: "3"
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       HAVUZ_DENEME: ${{ inputs.deneme }}
       HAVUZ_YEDEK: ${{ github.event.schedule == '37 1 * * *' }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install "anthropic==2.25.0"
 
       - name: Satırları al ve çevir
         run: python3 araclar/havuz.py
@@ -47,6 +56,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f havuz-denetim.json ]; then git add havuz-denetim.json; fi
           git add havuz-imleci.txt havuz-durum.json yamalar/pool-*.json.gz
           if git diff --cached --quiet; then echo "Değişiklik yok."; exit 0; fi
           git commit -m "Topluluk havuzu: yeni satırlar"
