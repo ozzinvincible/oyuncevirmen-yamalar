@@ -1,16 +1,16 @@
 {
- "son_calisma": 1798610614,
- "imlec": 5765,
- "cevrilen": 5277,
+ "son_calisma": 1798697063,
+ "imlec": 5903,
+ "cevrilen": 5395,
  "hazir": 10,
- "elenen": 442,
+ "elenen": 456,
  "son": {
-  "satir": 20,
-  "cevrilen": 15,
-  "istek": 4,
+  "satir": 132,
+  "cevrilen": 118,
+  "istek": 9,
   "durdu": null,
-  "tutarlilik": 0,
-  "dolar": 0.028,
+  "tutarlilik": 2,
+  "dolar": 0.147,
   "claude": null,
   "model": "claude-opus-5-6"
  },
@@ -41,9 +41,14 @@
    "elenen": 4
   },
   "ea-sports-fc-27": {
-   "cevrilen": 2,
+   "cevrilen": 3,
    "hazir": 0,
-   "elenen": 1
+   "elenen": 2
+  },
+  "eternights": {
+   "cevrilen": 14,
+   "hazir": 0,
+   "elenen": 0
   },
   "grand-theft-auto-vi": {
    "cevrilen": 2,
@@ -56,9 +61,9 @@
    "elenen": 7
   },
   "gta-6": {
-   "cevrilen": 3706,
+   "cevrilen": 3809,
    "hazir": 9,
-   "elenen": 297
+   "elenen": 310
   },
   "gta-6-pc": {
    "cevrilen": 10,
